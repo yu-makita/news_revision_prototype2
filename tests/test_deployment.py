@@ -10,6 +10,7 @@ from streamlit.testing.v1 import AppTest
 import access_control as access
 import participant_auth as auth
 import runtime_settings as settings
+import connection_guard as guard
 
 
 class DeploymentTests(unittest.TestCase):
@@ -85,11 +86,11 @@ st.session_state["admin_after"] = is_admin()
     def test_cloud_secrets_bootstrap_before_imports_and_portable_certificate(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True), \
                 patch("streamlit.secrets", {"GROQ_API_KEY": "fixture", "SUPABASE_DB_CA_CERT": "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----"}), \
-                patch.object(settings.tempfile, "gettempdir", return_value=directory):
+                patch.object(settings.tempfile, "gettempdir", return_value=directory), patch.object(settings.ssl,"create_default_context"),                 patch.object(guard,"ROOT",Path(directory)), patch.object(guard,"_runtime_certificate",None), patch.object(settings,"_certificate_cache",{}):
             settings.bootstrap_streamlit()
             self.assertEqual(os.environ["GROQ_API_KEY"], "fixture")
             certificate = Path(os.environ["PGSSLROOTCERT"])
-            self.assertEqual(certificate.parent, Path(directory))
+            self.assertEqual(certificate.parent.parent, Path(directory))
             self.assertTrue(certificate.exists())
 
     def test_worker_exits_when_empty_and_reports_failed_jobs(self):

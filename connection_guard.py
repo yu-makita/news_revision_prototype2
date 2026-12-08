@@ -7,6 +7,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+_runtime_certificate = None
+
+# 検証済みCAから生成したパスをプロセス内に登録する関数
+def install_runtime_certificate(path,certificate):
+    global _runtime_certificate
+    _runtime_certificate=(path,certificate)
+
 _scoped_configuration = ContextVar("prototype2_scoped_configuration",default=None)
 
 # 移行専用の明示設定を現在の処理の間だけ使用する関数
@@ -33,6 +40,10 @@ def configuration():
     values = dict(os.environ)
     for key, value in local.items():
         value = value or ""
+        generated=(_runtime_certificate is not None
+            and values.get("PGSSLROOTCERT")==_runtime_certificate[0]
+            and (local.get("SUPABASE_DB_CA_CERT") or values.get("SUPABASE_DB_CA_CERT"))==_runtime_certificate[1])
+        if key=="PGSSLROOTCERT" and generated:continue
         if key in values and values[key] != value:
             raise ConnectionProtectionError("guard: conflicting_configuration")
         values[key] = value
