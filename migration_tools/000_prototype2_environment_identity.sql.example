@@ -1,0 +1,30 @@
+
+-- prototype2専用の環境識別子を登録する
+BEGIN;
+
+CREATE SCHEMA IF NOT EXISTS prototype2_guard;
+
+REVOKE ALL ON SCHEMA prototype2_guard FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS prototype2_guard.environment_identity (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    project_name text NOT NULL CHECK (project_name = 'news_revision_prototype2'),
+    project_ref text NOT NULL,
+    environment_id uuid NOT NULL
+);
+
+ALTER TABLE prototype2_guard.environment_identity ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON prototype2_guard.environment_identity FROM PUBLIC, anon, authenticated;
+
+INSERT INTO prototype2_guard.environment_identity (
+    singleton, project_name, project_ref, environment_id
+)
+VALUES (
+    true,
+    'news_revision_prototype2',
+    'tulaigdyfaazkelokigg',
+    '728a7be0-a63d-4210-81d9-a4ecf43e587c'::uuid
+);
+
+COMMIT;

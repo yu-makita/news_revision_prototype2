@@ -1,0 +1,35 @@
+# Python仮想環境
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# 環境変数・シークレット情報（絶対にコミットしない）
+.env
+
+# エディタ・OS設定
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+google_credentials.json
+
+# 個人情報を含むSheetsバックアップ・移行生成物（追跡しない）
+/local_backups/
+/migration_tools/integration/node_modules/
+/migration_tools/.env
+/migration_tools/.pgpass
+.streamlit/secrets.toml
+.env.*
+!.env.example
+*.pem
+*.key
+.local_credentials/
+/*-P[0-9]*.json
+/*-test-results.txt
+/ui-final-tests.txt
+/ui-verification-results.txt
+
+# 移行専用ローカル接続設定・証明書・今後の生成物
+/.local_transfer/

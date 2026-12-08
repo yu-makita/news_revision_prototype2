@@ -1,0 +1,12 @@
+# 旧DB専用。文字列は二重引用符で囲む。パスワード修正はこのファイルだけ。
+PROJECT_NAME = "news_revision_prototype1"
+PROJECT_REF = ""
+ALLOWED_HOST = ""
+PGHOST = ""
+PGPORT = "5432"
+PGDATABASE = "postgres"
+PGUSER = "" # prototype2_transfer_reader.<旧project-ref>
+PGPASSWORD = ""
+PGSSLMODE = "verify-full"
+# 証明書は.local_transfer/source-ca.crtに置けばパス入力不要。
+PGSSLROOTCERT = ""

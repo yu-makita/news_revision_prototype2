@@ -1,0 +1,59 @@
+-- 旧SupabaseのSQL Editorで管理者が実行する手動準備SQL。CLIの移行接続はこの専用ロールのみ。
+-- パスワードの置換はSQL Editor内だけで行い、実パスワードをファイル保存しない。
+-- BYPASSRLS属性を付与できる管理者権限が必要。拒否されたら停止し、管理者をCLIへ指定しない。
+BEGIN;
+DO $setup$
+DECLARE migration_password text := $password$mak1makimak1makimakita17$password$;
+BEGIN
+ IF migration_password LIKE 'REPLACE_WITH_%' OR length(migration_password)<20 THEN
+  RAISE EXCEPTION 'Replace the migration-only password (minimum 20 characters)';
+ END IF;
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='prototype2_transfer_reader') THEN
+  RAISE EXCEPTION 'Role already exists; review its grants rather than overwriting';
+ END IF;
+ EXECUTE format('CREATE ROLE prototype2_transfer_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION BYPASSRLS PASSWORD %L',migration_password);
+ EXECUTE format('GRANT CONNECT ON DATABASE %I TO prototype2_transfer_reader',current_database());
+END $setup$;
+ALTER ROLE prototype2_transfer_reader SET default_transaction_read_only=on;
+ALTER ROLE prototype2_transfer_reader SET statement_timeout='120s';
+GRANT USAGE ON SCHEMA app, private, rag, extensions TO prototype2_transfer_reader;
+GRANT SELECT ON TABLE
+ app.participants,
+ app.speech_style_profiles,
+ app.correction_identities,
+ app.news_presentations,
+ app.news_selection_events,
+ app.news_opinion_records,
+ app.value_feedback,
+ app.correction_evidence,
+ app.correction_revisions,
+ app.correction_versions,
+ app.correction_heads,
+ app.individual_values,
+ app.individual_value_evidence,
+ app.individual_value_feedback_links,
+ app.common_values,
+ app.common_value_feedback,
+ app.common_value_heads,
+ app.common_value_evidence,
+ app.news_sessions,
+ app.news_session_heads,
+ app.news_selection_resolutions,
+ rag.documents,
+ rag.pgvector_memories,
+ rag.pgvector_versions,
+ rag.pgvector_heads,
+ private.migration_batches,
+ private.migration_raw_rows,
+ app.news_articles,
+ app.daily_news,
+ rag.embedding_profiles,
+ rag.pinecone_imports,
+ rag.pgvector_backend,
+ app.current_corrections,
+ app.current_individual_values,
+ app.current_common_values,
+ rag.pgvector_searchable
+TO prototype2_transfer_reader;
+-- INSERT/UPDATE/DELETE/DDL、所有権、他ロールのメンバーシップ、将来テーブルへの権限は付与しない。
+COMMIT;

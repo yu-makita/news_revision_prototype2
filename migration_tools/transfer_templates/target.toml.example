@@ -1,0 +1,17 @@
+# 新DB専用。既存ルート.envがあれば、このファイルは不要。
+PROJECT_NAME = "news_revision_prototype2"
+PROJECT_CONFIG_SOURCE = "local"
+PROJECT_SUPABASE_REF = ""
+PROJECT_ENVIRONMENT_ID = "" # 新DBに登録済みのUUID
+PROJECT_ALLOWED_DB_HOSTS = ""
+PGHOST = ""
+PGPORT = "5432"
+PGDATABASE = "postgres"
+PGUSER = ""
+PGPASSWORD = ""
+PGSSLMODE = "verify-full"
+RAG_BACKEND = "pgvector"
+DAILY_NEWS_BATCH_ENABLED = "0"
+CORRECTION_WORKER_ENABLED = "0"
+# 証明書は.local_transfer/target-ca.crtに置けばパス入力不要。
+PGSSLROOTCERT = ""
