@@ -18,10 +18,12 @@ class CloudCertificateTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         public_bundle=Path(certifi.where()).read_text(encoding="ascii")
         self.pem=re.search(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",public_bundle,re.S).group(0)+"\n"
-        for context in (patch.dict(os.environ,{},clear=True),patch.object(guard,"ROOT",self.root),patch.object(guard,"_runtime_certificate",None),patch.object(settings,"_certificate_cache",{}),patch.object(settings.tempfile,"gettempdir",return_value=str(self.root))):
+        # OpenSSL on Windows needs SYSTEMROOT even in an otherwise isolated test.
+        self.system_env={key:os.environ[key] for key in ('SYSTEMROOT','WINDIR') if key in os.environ}
+        for context in (patch.dict(os.environ,self.system_env,clear=True),patch.object(guard,"ROOT",self.root),patch.object(guard,"_runtime_certificate",None),patch.object(settings,"_certificate_cache",{}),patch.object(settings.tempfile,"gettempdir",return_value=str(self.root))):
             context.start();self.addCleanup(context.stop)
         ref="n"*20
-        self.secrets=dict(PROJECT_NAME="news_revision_prototype2",PROJECT_CONFIG_SOURCE="environment",PROJECT_SUPABASE_REF=ref,PROJECT_ENVIRONMENT_ID="11111111-1111-4111-8111-111111111111",PROJECT_ALLOWED_DB_HOSTS="db."+ref+".supabase.co",PGHOST="db."+ref+".supabase.co",PGUSER="postgres",PGPASSWORD="fixture-only",PGDATABASE="postgres",PGPORT="5432",PGSSLMODE="verify-full",RAG_BACKEND="pgvector",PGSSLROOTCERT="",SUPABASE_DB_CA_CERT=self.pem)
+        self.secrets=dict(PGHOST="db."+ref+".supabase.co",PGUSER="postgres",PGPASSWORD="fixture-only",PGDATABASE="postgres",PGPORT="5432",PGSSLMODE="verify-full",RAG_BACKEND="pgvector",PGSSLROOTCERT="",SUPABASE_DB_CA_CERT=self.pem)
 
     # Secrets読込→実CA検証→ファイル化→接続保護の順で成功する関数
     def test_bootstrap_before_guard(self):
@@ -71,8 +73,8 @@ class CloudCertificateTests(unittest.TestCase):
 
     # SSL無効化と旧ホスト指定は証明書設定後も拒否する関数
     def test_connection_guards_still_enforced(self):
-        for overrides in ({"PGSSLMODE":"disable"},{"PGHOST":"old.invalid"}):
-            with patch.dict(os.environ,{},clear=True),patch("streamlit.secrets",dict(self.secrets,**overrides)):
+        for overrides in ({"PGSSLMODE":"disable"},{"PGHOST":"postgresql://invalid"}):
+            with patch.dict(os.environ,self.system_env,clear=True),patch("streamlit.secrets",dict(self.secrets,**overrides)):
                 settings.bootstrap_streamlit()
                 with self.assertRaises(guard.ConnectionProtectionError):guard.validate_project()
 

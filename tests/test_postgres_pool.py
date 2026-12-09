@@ -19,12 +19,13 @@ class PostgresPoolTests(unittest.TestCase):
     # 秘密情報を含まない検証用設定を作成する関数
     def settings(self):
         return dict(host='example.invalid', port='5432', dbname='postgres', user='fixture',
-                    password='private-password', sslmode='verify-full', connect_timeout='15')
+                    password='private-password', sslmode='verify-full', sslrootcert='fixture-ca.crt', connect_timeout='15')
 
     # 再実行相当の別インスタンスも同じプロセスのプールを共有する関数
     def test_registry_reuses_and_rotates(self):
         first, second = Mock(closed=False), Mock(closed=False)
         with patch.object(pooling, '_active', None), patch('migration_tools.postgres.connection_settings', return_value=self.settings()) as settings, \
+                patch('migration_tools.postgres.validate_connection_settings'), \
                 patch.object(pooling, 'ConnectionPool', side_effect=[first, second]) as factory:
             self.assertIs(pooling.get_application_pool(), first)
             self.assertIs(pooling.get_application_pool(), first)
@@ -54,7 +55,7 @@ class PostgresPoolTests(unittest.TestCase):
 
     # 物理接続の初回利用とプール再取得とContext内再利用を区別する関数
     def test_default_backend_leases_and_context_reuse(self):
-        conn = SimpleNamespace(_application_leases=0)
+        conn = SimpleNamespace(_application_leases=0,pgconn=SimpleNamespace(ssl_in_use=True),info=SimpleNamespace(transaction_status=0))
         pool = Mock()
         returned = []
         # 返却を確認できる通信しない貸出を作成する関数
@@ -81,7 +82,7 @@ class PostgresPoolTests(unittest.TestCase):
 
     # 任意の例外でもContextを戻し接続を返し機密例外本文をログに出さない関数
     def test_failure_returns_lease_and_resets_context(self):
-        conn = SimpleNamespace(_application_leases=0)
+        conn = SimpleNamespace(_application_leases=0,pgconn=SimpleNamespace(ssl_in_use=True),info=SimpleNamespace(transaction_status=0))
         returned = []
         # 例外時の返却を追跡する関数
         @contextmanager

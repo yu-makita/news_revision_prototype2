@@ -65,6 +65,7 @@ def bootstrap_streamlit():
         pem=secrets.get("SUPABASE_DB_CA_CERT") or setting("SUPABASE_DB_CA_CERT","")
         for key,value in secrets.items():
             if isinstance(value,(str,int,float,bool)):
+                if key.startswith("PROJECT_"):continue  # 廃止された接続識別設定は不要。
                 # PEMから導出するため、この項目に限り元のパスは使用しない。
                 if key=="PGSSLROOTCERT" and pem:continue
                 if key in os.environ and os.environ[key]!=str(value):
@@ -91,5 +92,3 @@ def validate_public_configuration():
     from migration_tools.postgres import connection_settings, validate_connection_settings
     settings = connection_settings()
     validate_connection_settings(settings)
-    if str(settings["port"]) != "5432":
-        raise ValueError("SupabaseのSession pooler（5432）を設定してください。")

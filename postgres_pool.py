@@ -87,13 +87,13 @@ def get_application_pool():
         settings['application_name'] = 'news_revision_streamlit'
         validate_connection_settings(settings)
         options = pool_options()
-        signature = hashlib.sha256(json.dumps([os.getpid(), settings, options, __import__("connection_guard").setting("PROJECT_ENVIRONMENT_ID")], sort_keys=True).encode()).digest()
+        signature = hashlib.sha256(json.dumps([os.getpid(), settings, options], sort_keys=True).encode()).digest()
         with _lock:
             if _active and _active[0] == signature and not _active[1].closed:
                 return _active[1]
             pool = ConnectionPool(kwargs=dict(settings, autocommit=True, prepare_threshold=None),
                 connection_class=MeasuredConnection, min_size=0, open=False,
-                configure=__import__("connection_guard").verify_environment, check=check_connection, reset=reset_connection, name='streamlit-postgres',
+                configure=__import__("connection_guard").verify_connection, check=check_connection, reset=reset_connection, name='streamlit-postgres',
                 max_idle=300, max_lifetime=1800, reconnect_timeout=10, num_workers=2, **options)
             pool.open(wait=False)
             old = _active[1] if _active else None
@@ -113,8 +113,8 @@ def application_connection():
         with Span('db.pool_acquire') as span:
             pool = get_application_pool()
             conn = cleanup.enter_context(pool.connection())
-            from connection_guard import verify_environment
-            verify_environment(conn)
+            from connection_guard import verify_connection
+            verify_connection(conn)
             new = conn._application_leases == 0
             conn._application_leases += 1
             span.record_db_acquisition('new' if new else 'pooled')

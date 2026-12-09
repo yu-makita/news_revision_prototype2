@@ -1,7 +1,7 @@
 """prototype2専用の接続境界。秘密値を例外へ含めない。"""
 import os
 import re
-import uuid
+import ipaddress
 from contextvars import ContextVar
 from contextlib import contextmanager
 from pathlib import Path
@@ -44,7 +44,7 @@ def configuration():
             and values.get("PGSSLROOTCERT")==_runtime_certificate[0]
             and (local.get("SUPABASE_DB_CA_CERT") or values.get("SUPABASE_DB_CA_CERT"))==_runtime_certificate[1])
         if key=="PGSSLROOTCERT" and generated:continue
-        if key in values and values[key] != value:
+        if key in values and values[key] != value and not key.startswith("PROJECT_"):
             raise ConnectionProtectionError("guard: conflicting_configuration")
         values[key] = value
     if values.get("SUPABASE_DB_DSN") or values.get("PGPASSFILE"):
@@ -60,38 +60,34 @@ def load_project_environment():
 def setting(name, default=None):
     return configuration().get(name, default)
 
-# プロジェクトと接続先をネットワーク接続前に照合する関数
+# 通常のPostgreSQL接続情報とTLSをネットワーク接続前に検証する関数。
+# 呼出互換性のため旧名を維持する。PROJECT_* は接続条件として使用しない。
 def validate_project():
     v = configuration()
-    if v.get("PROJECT_NAME") != "news_revision_prototype2":
-        raise ConnectionProtectionError("guard: project_identifier_required")
-    if v.get("PROJECT_CONFIG_SOURCE") not in ("local", "environment"):
-        raise ConnectionProtectionError("guard: explicit_configuration_source_required")
-    ref = v.get("PROJECT_SUPABASE_REF", "")
-    if not re.fullmatch(r"[a-z0-9]{20}", ref):
-        raise ConnectionProtectionError("guard: project_ref_required")
-    try:
-        uuid.UUID(v.get("PROJECT_ENVIRONMENT_ID", ""))
-    except (ValueError, AttributeError):
-        raise ConnectionProtectionError("guard: environment_identifier_required") from None
-    if v.get("RAG_BACKEND") != "pgvector":
-        raise ConnectionProtectionError("guard: pgvector_required")
+    if v.get("SUPABASE_DB_CA_CERT") and _scoped_configuration.get() is None:
+        from runtime_settings import configure_certificate
+        configure_certificate()
+        v = configuration()
     host = v.get("PGHOST", "")
-    allowed = v.get("PROJECT_ALLOWED_DB_HOSTS", "").split(",")
-    if host not in [x.strip() for x in allowed] or not host:
-        raise ConnectionProtectionError("guard: host_not_allowed")
-    direct = host == "db." + ref + ".supabase.co"
-    pooler = bool(re.fullmatch(r"aws-[a-z0-9-]+\.pooler\.supabase\.com", host))
-    user = v.get("PGUSER", "")
-    if not direct and not (pooler and user.endswith("." + ref)):
-        raise ConnectionProtectionError("guard: project_host_mismatch")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", host):
+            raise ConnectionProtectionError("guard: invalid_database_host") from None
     safe_pg = {"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSSLMODE", "PGSSLROOTCERT", "PGCONNECT_TIMEOUT"}
     if any(k.startswith("PG") and k not in safe_pg and value for k, value in v.items()):
         raise ConnectionProtectionError("guard: unsupported_libpq_environment")
     if any(not v.get(k) for k in ("PGDATABASE", "PGUSER", "PGPASSWORD", "PGSSLROOTCERT")):
         raise ConnectionProtectionError("guard: incomplete_database_configuration")
-    if v.get("PGPORT") != "5432" or v.get("PGSSLMODE") != "verify-full":
-        raise ConnectionProtectionError("guard: verified_session_connection_required")
+    port = str(v.get("PGPORT") or "5432")
+    if not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise ConnectionProtectionError("guard: invalid_database_port")
+    if v.get("PGSSLMODE", "verify-full") != "verify-full":
+        raise ConnectionProtectionError("guard: verify_full_required")
+    timeout = str(v.get("PGCONNECT_TIMEOUT") or "15")
+    if not timeout.isdecimal() or not 1 <= int(timeout) <= 300:
+        raise ConnectionProtectionError("guard: invalid_connect_timeout")
+    v.update(PGPORT=port, PGSSLMODE="verify-full", PGCONNECT_TIMEOUT=timeout)
     return v
 
 # 個別設定だけから接続パラメータを生成する関数
@@ -108,21 +104,20 @@ def validate_connection_settings(settings):
     if set(settings) - set(expected) or any(str(settings.get(k)) != str(value) for k, value in expected.items() if k != "application_name"):
         raise ConnectionProtectionError("guard: connection_override_forbidden")
 
-# 書き込み前に読取専用トランザクションで環境識別子を照合する関数
-def verify_environment(conn):
+# libpqのverify-full接続後もTLSが有効で使用前の接続がidleであることを確認する。
+# 識別子テーブルへのSQLやアプリデータへのアクセスは行わない。
+def verify_connection(conn):
     try:
-        v = validate_project()
-        if int(conn.info.transaction_status) != 0:
-            raise ConnectionProtectionError("guard: idle_connection_required")
-        with conn.transaction():
-            conn.execute("SET TRANSACTION READ ONLY")
-            conn.execute("SET LOCAL statement_timeout='5s'")
-            row = conn.execute("SELECT project_name, project_ref, environment_id::text FROM prototype2_guard.environment_identity WHERE singleton = true").fetchone()
-            if row != (v["PROJECT_NAME"], v["PROJECT_SUPABASE_REF"], str(uuid.UUID(v["PROJECT_ENVIRONMENT_ID"]))):
-                raise ConnectionProtectionError("guard: database_identity_mismatch")
+        if conn.pgconn.ssl_in_use is not True or int(conn.info.transaction_status) != 0:
+            raise ConnectionProtectionError("guard: verified_idle_tls_connection_required")
     except Exception:
         conn.close()
-        raise ConnectionProtectionError("guard: database_identity_not_verified") from None
+        raise ConnectionProtectionError("guard: connection_not_verified") from None
+
+
+def verify_environment(conn):
+    """旧移行ツール向けの互換名。環境識別子は照合しない。"""
+    verify_connection(conn)
 
 # バッチとワーカーの個別有効化を検証する関数
 def require_service_enabled(service):

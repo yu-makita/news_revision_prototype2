@@ -1,0 +1,81 @@
+name: My Avatar daily and correction retry
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: Operation
+        type: choice
+        options: [daily, corrections, verify]
+        default: verify
+      apply:
+        description: Enable API calls and writes (never schema changes)
+        type: boolean
+        default: false
+      user:
+        description: Optional single participant ID
+        type: string
+        default: ''
+      day:
+        description: Optional JST date YYYY-MM-DD
+        type: string
+        default: ''
+      failed_only:
+        type: boolean
+        default: false
+        description: Retry failed users only
+  # Enable ONLY after manual prototype2 save verification:
+  # schedule:
+  #   - cron: '0 21 * * *' # 06:00 JST
+permissions:
+  contents: read
+concurrency:
+  group: my-avatar-batch
+  cancel-in-progress: false
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PGHOST: ${{ secrets.PGHOST }}
+      PGPORT: '5432'
+      PGDATABASE: ${{ secrets.PGDATABASE }}
+      PGUSER: ${{ secrets.PGUSER }}
+      PGPASSWORD: ${{ secrets.PGPASSWORD }}
+      PGSSLMODE: verify-full
+      SUPABASE_DB_CA_CERT: ${{ secrets.SUPABASE_DB_CA_CERT }}
+      RAG_BACKEND: pgvector
+      VALUE_SCHEMA_V2_ENABLED: '1'
+      RAG_WRITES_FROZEN: ${{ vars.RAG_WRITES_FROZEN || '1' }}
+      DAILY_NEWS_BATCH_ENABLED: ${{ vars.DAILY_NEWS_BATCH_ENABLED || '0' }}
+      CORRECTION_WORKER_ENABLED: ${{ vars.CORRECTION_WORKER_ENABLED || '0' }}
+      APP_DB_POOL_MAX_SIZE: '1'
+      LLM_PROVIDER: ${{ vars.LLM_PROVIDER || secrets.LLM_PROVIDER }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_MODEL: ${{ vars.GROQ_MODEL || secrets.GROQ_MODEL }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      COMMAND: ${{ inputs.command || 'daily' }}
+      APPLY: ${{ inputs.apply }}
+      SUBJECT: ${{ inputs.user }}
+      TARGET_DAY: ${{ inputs.day }}
+      FAILED_ONLY: ${{ inputs.failed_only }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run protected operator command
+        shell: bash
+        run: |
+          args=("$COMMAND")
+          if [ "$APPLY" = true ] || [ "$EVENT_NAME" = schedule ]; then
+            args+=(--apply)
+            if [ "$COMMAND" = daily ]; then args+=(--fetch-news); fi
+          fi
+          if [ -n "$SUBJECT" ]; then args+=(--user "$SUBJECT"); fi
+          if [ -n "$TARGET_DAY" ]; then args+=(--day "$TARGET_DAY"); fi
+          if [ "$FAILED_ONLY" = true ]; then args+=(--failed-only); fi
+          python -m my_avatar.cli "${args[@]}"

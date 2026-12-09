@@ -51,8 +51,8 @@ def connect(settings):
     validate_connection_settings(settings)
     import psycopg
     conn = psycopg.connect(**settings, autocommit=True)
-    from connection_guard import verify_environment
-    verify_environment(conn)
+    from connection_guard import verify_connection
+    verify_connection(conn)
     return conn
 
 

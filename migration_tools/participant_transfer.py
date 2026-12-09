@@ -55,6 +55,16 @@ def participants(values):
     return ids
 
 # 旧DB専用の環境変数だけから接続先を検証する関数
+def target_binding(config):
+    """移行計画の結び付け用。接続にPROJECT_*を要求しない。秘密値は含めない。"""
+    host=config.get('PGHOST','')
+    match=re.fullmatch(r'db\.([a-z0-9]{20})\.supabase\.co',host)
+    pooler_ref=config.get('PGUSER','').rsplit('.',1)[-1] if host.endswith('.pooler.supabase.com') else ''
+    reference=(match[1] if match else pooler_ref if re.fullmatch(r'[a-z0-9]{20}',pooler_ref) else config.get('PROJECT_SUPABASE_REF'))
+    digest=hashlib.sha256(canonical([host,str(config.get('PGPORT') or '5432'),config.get('PGDATABASE'),config.get('PGUSER')]).encode()).hexdigest()
+    return reference or 'postgres:'+digest, config.get('PROJECT_ENVIRONMENT_ID') or digest
+
+
 def source_settings():
     from migration_tools.transfer_local import source_configuration
     v = source_configuration()
@@ -62,7 +72,7 @@ def source_settings():
     if v["DSN"] or v["PROJECT_NAME"] != "news_revision_prototype1":
         raise TransferError("source_configuration_rejected")
     ref, host = v["PROJECT_REF"], v["PGHOST"]
-    if not re.fullmatch(r"[a-z0-9]{20}", ref) or ref == target["PROJECT_SUPABASE_REF"]:
+    if not re.fullmatch(r"[a-z0-9]{20}", ref) or ref == target_binding(target)[0]:
         raise TransferError("source_project_must_differ")
     direct = host == "db." + ref + ".supabase.co"
     pooler = bool(re.fullmatch(r"aws-[a-z0-9-]+\.pooler\.supabase\.com", host)) and v["PGUSER"].endswith("." + ref)
@@ -535,7 +545,7 @@ def main(argv=None):
         if args.use_snapshot or args.save_snapshot:
             from migration_tools.transfer_local import source_configuration
             source_settings()
-            pins=binding(source_configuration()["PROJECT_REF"],target_config["PROJECT_SUPABASE_REF"],target_config["PROJECT_ENVIRONMENT_ID"],scope)
+            pins=binding(source_configuration()["PROJECT_REF"],*target_binding(target_config),scope)
         else:pins=None
         if args.list_participants and (args.use_snapshot or args.save_snapshot):raise TransferError("snapshot_not_for_participant_listing")
         if args.use_snapshot:
@@ -576,7 +586,7 @@ def main(argv=None):
                 progress(phase="snapshot_saved",created_at=created)
         report=plan(rows,ids,views)
         report["snapshot_mode"]="frozen" if args.use_snapshot else "live"
-        report["plan_digest"]=hashlib.sha256(canonical([report["plan_digest"],schema,target_config["PROJECT_SUPABASE_REF"],target_config["PROJECT_ENVIRONMENT_ID"]]).encode()).hexdigest()
+        report["plan_digest"]=hashlib.sha256(canonical([report["plan_digest"],schema,*target_binding(target_config)]).encode()).hexdigest()
         print(json.dumps(report,ensure_ascii=False))
         if args.apply and args.confirm_plan!=report["plan_digest"]:raise TransferError("plan_confirmation_required")
         stage="target_connect"

@@ -125,14 +125,14 @@ def local_configuration():
     if target_path.exists():
         target=read_toml(target_path,TARGET_KEYS)
         for key,value in target.items():
-            if os.environ.get(key) and os.environ[key]!=value:
+            if os.environ.get(key) and os.environ[key]!=value and not key.startswith('PROJECT_'):
                 raise LocalConfigError("local_config: conflicting_target_environment:"+key)
     elif (ROOT/".env").exists():target=guard.configuration()
     elif (ROOT/".streamlit/secrets.toml").exists():target=read_toml(ROOT/".streamlit/secrets.toml")
     else:raise LocalConfigError("local_config: target_configuration_missing")
     for name in ("PROJECT_NAME","PROJECT_REF","PGHOST","PGUSER","PGPASSWORD"):
         if not source.get(name):raise LocalConfigError("local_config: missing_source_key:"+name)
-    for name in ("PROJECT_NAME","PROJECT_SUPABASE_REF","PROJECT_ENVIRONMENT_ID","PGHOST","PGUSER","PGPASSWORD"):
+    for name in ("PGHOST","PGDATABASE","PGUSER","PGPASSWORD"):
         if not target.get(name):raise LocalConfigError("local_config: missing_target_key:"+name)
     target=certificate(target,"target");source=certificate(source,"source")
     token=_source.set(source)

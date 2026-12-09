@@ -23,8 +23,8 @@ from pages.correction_ui import render_correction_editor
 # ページ設定
 # ==========================================
 st.set_page_config(
-    page_title="ニュース推薦・分身AI",
-    page_icon="📰",
+    page_title="My Avatar",
+    page_icon="◯",
     layout="wide",
 )
 
@@ -98,9 +98,9 @@ if "app_mode" not in st.session_state:
 # ==========================================
 # アプリタイトル
 # ==========================================
-if not (is_admin() and (st.session_state.get("admin_console") or st.session_state.get("admin_experiment"))):
-    st.title("ニュース推薦・分身AI")
-    st.write("ユーザー情報をもとに、興味を持ちそうなニュースを推薦します。")
+if actor() is None:
+    st.title("My Avatar")
+    st.write("あなたの分身AI")
 
 
 # ==========================================
@@ -134,7 +134,25 @@ elif st.session_state.user_id is None:
         show_login_page()
 
 
-# 本人の実験評価は通常の価値観確認UIより前に独立して表示する。
+elif actor() and is_user_mode():
+    from my_avatar.ui import render
+    if st.sidebar.button("プロフィール設定", key="avatar_profile_settings"):
+        st.session_state.edit_profile = True
+        st.rerun()
+    if st.sidebar.button("ログアウト", key="avatar_logout"):
+        st.session_state.clear()
+        st.rerun()
+    if st.session_state.get("edit_profile"):
+        if st.button("← ホームへ戻る", key="avatar_profile_back"):
+            st.session_state.edit_profile = False
+            st.rerun()
+        show_edit_profile_page()
+    else:
+        if st.session_state.pop("profile_updated", False):
+            st.success("プロフィールを保存しました。")
+        render(actor())
+
+# 研究用機能は管理者の開発者表示で維持する。
 elif actor() and st.session_state.get("app_mode") == "experiment":
     from pages.experiment_page import show_experiment_page
     show_experiment_page()

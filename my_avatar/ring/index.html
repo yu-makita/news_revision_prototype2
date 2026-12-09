@@ -1,0 +1,16 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><style>body{margin:0;font-family:system-ui;color:#202124}svg{display:block;max-width:100%;height:auto;margin:auto}a{cursor:pointer}a:focus path{stroke:#111;stroke-width:4}</style><div id="root"></div><script>
+const send=(type,data={})=>parent.postMessage({isStreamlitMessage:true,type,...data},'*');
+const colors=['#79b8ba','#7bb5d6','#b4a8db','#ce9cc3','#de9e9e','#dfb48a','#dbc77f','#b7c88d','#8ec4a7','#80bfb6'];
+let args={};const ns='http://www.w3.org/2000/svg';
+function el(tag,attrs={},text){const e=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text)e.textContent=text;return e}
+function pt(r,a){return[240+r*Math.cos(a),240+r*Math.sin(a)]}
+function sector(r0,r1,a,b){const p=pt(r1,a),q=pt(r1,b),s=pt(r0,b),t=pt(r0,a);return`M${p} A${r1},${r1} 0 0 1 ${q} L${s} A${r0},${r0} 0 0 0 ${t} Z`}
+function render(){const root=document.getElementById('root');root.replaceChildren();const svg=el('svg',{viewBox:'0 0 480 480',width:480,role:'group','aria-label':'Schwartzの10価値円環'});root.append(svg);
+args.values.forEach((v,i)=>{const a=-Math.PI/2+i*2*Math.PI/10+.012,b=a+2*Math.PI/10-.024,p=(args.profiles||[]).find(p=>p.value===v),g=el('a',{tabindex:0,role:'button','aria-label':`${v} ${p? p.score+'点':'未学習'}`});
+const active=args.selected===v;g.append(el('path',{d:sector(72,175,a,b),fill:'#f0f1f3',stroke:active?'#202124':'#fff','stroke-width':active?3:1}));
+if(p)g.append(el('path',{d:sector(72,72+103*p.score/100,a,b),fill:colors[i],stroke:'none'}));
+const pos=pt(204,(a+b)/2);g.append(el('text',{x:pos[0],y:pos[1],'text-anchor':'middle','dominant-baseline':'middle','font-size':14,'font-weight':active?700:400},v));
+function select(){args.selected=v;send('streamlit:setComponentValue',{value:{value:v,event:Date.now()+':'+Math.random()},dataType:'json'});render()};g.onclick=select;g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select()}};svg.append(g)});
+svg.append(el('circle',{cx:240,cy:240,r:66,fill:'#fff'}));svg.append(el('text',{x:240,y:240,'text-anchor':'middle','dominant-baseline':'middle','font-size':14},'あなたの価値観'));send('streamlit:setFrameHeight',{height:Math.min(480,window.innerWidth)});}
+window.addEventListener('message',e=>{if(e.data.type==='streamlit:render'){args=e.data.args;render()}});send('streamlit:componentReady',{apiVersion:1});
+</script></html>

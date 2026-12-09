@@ -33,6 +33,7 @@ class LocalTests(unittest.TestCase):
     # ファイル読込と既定CAパスの自動解決を確認する関数
     def test_file_configuration(self):
         self.write_config("source",self.source);self.write_config("target",self.target)
+
         with local.local_configuration():
             self.assertEqual(cli.source_settings()["user"],cli.SOURCE_READER_ROLE)
             target=guard.connection_settings()
@@ -41,6 +42,16 @@ class LocalTests(unittest.TestCase):
             self.assertEqual(target["sslmode"],"verify-full")
         self.assertIsNone(local._source.get())
         self.assertNotIn("PGPASSWORD",os.environ)
+    def test_target_configuration_without_project_settings(self):
+        self.write_config('source',self.source)
+        target={k:v for k,v in self.target.items() if not k.startswith('PROJECT_')}
+        self.write_config('target',target)
+        with local.local_configuration():
+            self.assertEqual(guard.connection_settings()['host'],target['PGHOST'])
+            self.assertEqual(cli.source_settings()['sslmode'],'verify-full')
+            reference,identity=cli.target_binding(guard.validate_project())
+            self.assertEqual(reference,'t'*20)
+            self.assertEqual(len(identity),64)
     # 設定失敗でもファイルを変えずパスワードだけを直せることを確認する関数
     def test_retry_preserves_files(self):
         source=self.write_config("source",dict(self.source,PGPASSWORD=""));target=self.write_config("target",self.target)
