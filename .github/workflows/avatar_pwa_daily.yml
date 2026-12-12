@@ -1,0 +1,52 @@
+name: My Avatar PWA daily three conversations
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        type: boolean
+        default: false
+        description: Generate for administrator-selected users (default dry-run)
+  # Enable only after manual verification of the new Supabase save destination.
+  # schedule:
+  #   - cron: '0 20 * * *' # 05:00 JST, previous UTC day
+permissions:
+  contents: read
+concurrency:
+  group: avatar-pwa-daily
+  cancel-in-progress: false
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PGHOST: ${{ secrets.PGHOST }}
+      PGPORT: ${{ secrets.PGPORT || '5432' }}
+      PGDATABASE: ${{ secrets.PGDATABASE }}
+      PGUSER: ${{ secrets.PGUSER }}
+      PGPASSWORD: ${{ secrets.PGPASSWORD }}
+      PGSSLMODE: verify-full
+      SUPABASE_DB_CA_CERT: ${{ secrets.SUPABASE_DB_CA_CERT }}
+      RAG_BACKEND: pgvector
+      VALUE_SCHEMA_V2_ENABLED: '1'
+      RAG_WRITES_FROZEN: ${{ vars.RAG_WRITES_FROZEN || '1' }}
+      DAILY_NEWS_BATCH_ENABLED: ${{ vars.DAILY_NEWS_BATCH_ENABLED || '0' }}
+      LLM_PROVIDER: ${{ vars.LLM_PROVIDER || secrets.LLM_PROVIDER }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || secrets.GEMINI_MODEL }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_MODEL: ${{ vars.GROQ_MODEL || secrets.GROQ_MODEL }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      APPLY: ${{ inputs.apply }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Generate selected users only
+        shell: bash
+        run: |
+          args=(daily)
+          if [ "$APPLY" = true ] || [ "$EVENT_NAME" = schedule ]; then args+=(--apply --fetch-news); fi
+          python -m my_avatar.pwa_batch "${args[@]}"

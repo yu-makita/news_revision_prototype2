@@ -10,9 +10,18 @@ from unittest.mock import patch, Mock
 
 import daily_news_batch as batch
 from daily_news_storage import connect_batch, save_daily_news
+from mock_project import configured_project
 
 
 class DailyNewsBatchTests(unittest.TestCase):
+    def setUp(self):
+        self.configuration=configured_project(DAILY_NEWS_BATCH_ENABLED='1')
+        self.configuration.__enter__();self.addCleanup(self.configuration.__exit__,None,None,None)
+    def test_disabled_batch_is_rejected_before_fetching_or_saving(self):
+        from connection_guard import ConnectionProtectionError
+        with patch.dict(os.environ,{'DAILY_NEWS_BATCH_ENABLED':'0'}),patch.object(batch,'fetch_yahoo_news') as fetch,patch.object(batch,'save_daily_news') as save:
+            with self.assertRaisesRegex(ConnectionProtectionError,'service_disabled'):batch.run_daily_news_batch('2099-01-01')
+        fetch.assert_not_called();save.assert_not_called()
     # バッチの全外部依存を置換し結果と出力だけを返す関数
     def run_batch(self, *, failure=None, dry_run=False, summary_failure=False, rss_failure=False):
         news = [{'news_id': 'test-1', 'category': '国内', 'summary': 'RSS概要', 'ai_summary': 'AI要約'}]
@@ -85,7 +94,7 @@ class DailyNewsBatchTests(unittest.TestCase):
 
     # TLSを弱める設定や不足設定では接続せず秘密値を返さない関数
     def test_invalid_connection(self):
-        for env in ({}, {'PGSSLMODE': 'require', 'PGPASSWORD': 'private-password'}):
+        for env in ({'DAILY_NEWS_BATCH_ENABLED':'1'}, {'DAILY_NEWS_BATCH_ENABLED':'1','PGSSLMODE': 'require', 'PGPASSWORD': 'private-password'}):
             with patch.dict(os.environ, env, clear=True), patch('migration_tools.postgres.connect') as connect:
                 with self.assertRaises(RuntimeError) as error:
                     connect_batch()
@@ -98,13 +107,13 @@ class DailyNewsBatchTests(unittest.TestCase):
             certificate = Path(directory) / 'ca.crt'
             certificate.write_text('test-only', encoding='utf-8')
             env = dict(PGHOST='example.supabase.co', PGPORT='5432', PGDATABASE='postgres', PGUSER='fixture',
-                       PGPASSWORD='test-only', PGSSLROOTCERT=str(certificate), PGSSLMODE='verify-full')
+                       PGPASSWORD='test-only', PGSSLROOTCERT=str(certificate), PGSSLMODE='verify-full',DAILY_NEWS_BATCH_ENABLED='1')
             with patch.dict(os.environ, env, clear=True), patch('migration_tools.postgres.connect') as connect:
                 connect_batch()
             settings = connect.call_args.args[0]
             self.assertEqual(settings['sslmode'], 'verify-full')
             self.assertEqual(settings['sslrootcert'], str(certificate))
-            self.assertEqual(settings['application_name'], 'news_revision_daily_news_batch')
+            self.assertEqual(settings['application_name'], 'news_revision_prototype2')
             for mode in ('require', 'verify-ca', 'disable'):
                 with patch.dict(os.environ, dict(env, PGSSLMODE=mode), clear=True), patch('migration_tools.postgres.connect') as connect:
                     with self.assertRaises(RuntimeError):

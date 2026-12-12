@@ -5,10 +5,24 @@ import json
 import unittest
 from unittest.mock import Mock, MagicMock, patch
 from streamlit.testing.v1 import AppTest
-from research_data import ResearchReader, clean, csv_bytes, display_rows
+from research_data import ResearchReader, clean, csv_bytes, display_rows, instant
 
 
 class ResearchDataTests(unittest.TestCase):
+    def test_japan_time_is_fixed_for_naive_values_even_with_legacy_override(self):
+        self.assertEqual(instant('2026-12-10T00:00:00').isoformat(),'2026-12-10T00:00:00+09:00')
+        self.assertEqual(instant('2026-12-10T00:00:00','UTC').isoformat(),'2026-12-10T00:00:00+09:00')
+        self.assertEqual(instant('2026-12-09T15:00:00Z').isoformat(),'2026-12-10T00:00:00+09:00')
+        reader,_=self.reader()
+        query=reader.timestamp('app.participants','UTC').as_string()
+        self.assertIn("AT TIME ZONE 'Asia/Tokyo'",query)
+        self.assertNotIn("AT TIME ZONE 'UTC'",query)
+    def test_nested_export_timestamps_are_jst_without_changing_source(self):
+        original={'metadata':{'created_at':'2026-12-09T15:00:00Z'},'recorded_at_raw':'2026-12-10T00:00:00'}
+        result=display_rows([original],utc=True)[0]
+        self.assertEqual(json.loads(result['metadata'])['created_at'],'2026-12-10 00:00:00+09:00')
+        self.assertEqual(result['recorded_at_raw (JST)'],'2026-12-10 00:00:00+09:00')
+        self.assertEqual(original['metadata']['created_at'],'2026-12-09T15:00:00Z')
     def reader(self):
         database = MagicMock()
         reader = ResearchReader(database)
@@ -59,10 +73,11 @@ class ResearchDataTests(unittest.TestCase):
             self.assertNotIn(forbidden, encoded.decode('utf-8-sig'))
         self.assertEqual(clean('{"password":"hidden"}')['password'], '[非表示]')
 
-    def test_jst_utc_raw_and_invalid_timestamps(self):
+    def test_only_jst_and_invalid_timestamps(self):
         rows = display_rows([{'created_at':'2026-11-30T15:00:00Z', 'updated_at':'not-a-date'}], utc=True)
         self.assertEqual(rows[0]['created_at (JST)'], '2026-12-01 00:00:00+09:00')
-        self.assertEqual(rows[0]['created_at (保存値)'], '2026-11-30T15:00:00Z')
+        self.assertNotIn('created_at (保存値)',rows[0])
+        self.assertNotIn('created_at (UTC)',rows[0])
         self.assertEqual(rows[0]['updated_at'], 'not-a-date')
 
     def test_latest_record_checks_update_and_creation_times(self):

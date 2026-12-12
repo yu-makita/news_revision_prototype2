@@ -5,7 +5,7 @@ from access_control import require_admin
 from research_data import JST
 
 KINDS = ('参加者登録', 'ニュース提示', 'ニュース選択', '意見回答・訂正', '対話訂正',
-         'その他の訂正', '訂正の変更履歴', '価値観フィードバック', '追加価値観の登録', '価値観推定・評価', '共通価値観フィードバック', '実験評価データ取り込み','実験対話訂正文取り込み')
+         'その他の訂正', '訂正の変更履歴', '価値観フィードバック', '追加価値観の登録', '価値観推定・評価', '共通価値観フィードバック', '実験評価データ取り込み','実験対話訂正文取り込み','My Avatar対話','My Avatar訂正','My Avatar肯定評価','My Avatar対話更新')
 
 
 class HistoryQuery:
@@ -43,6 +43,29 @@ class HistoryQuery:
                     condition=sql.SQL(condition)))
 
         add('app.participants', 'registration', 'r.user_id', "'参加者登録'", after="'登録記録（プロフィールは現在の保存状態）'")
+        add('app.avatar_conversations','avatar_conversation','r.conversation_id::text',"'My Avatar対話'","r.payload->>'conversation_title'")
+        add('app.avatar_corrections','avatar_correction','r.correction_id::text',"'My Avatar訂正'",
+            "(SELECT a.payload->>'conversation_title' FROM app.avatar_conversations a WHERE a.user_id=r.user_id AND a.conversation_id=r.conversation_id)",
+            "(SELECT a.payload->'messages'->(r.turn_index::int)->>'text' FROM app.avatar_conversations a WHERE a.user_id=r.user_id AND a.conversation_id=r.conversation_id)",
+            'r.text_content','r.reason','r.correction_id::text')
+        if 'app.avatar_workspaces' in catalog:
+            sources.append(sql.SQL("""SELECT concat('avatar_feedback:',r.user_id,':',f->>'id') AS event_key,
+                r.user_id,(f->>'confirmed_at')::timestamptz AS event_at,f->>'confirmed_at' AS recorded_at_raw,
+                CASE WHEN f->>'kind'='affirmation' THEN 'My Avatar肯定評価' ELSE 'My Avatar訂正' END AS kind,
+                (SELECT a.payload->>'conversation_title' FROM app.avatar_conversations a WHERE a.user_id=r.user_id AND a.conversation_id=r.root_id) AS topic,
+                COALESCE((SELECT m->>'text' FROM jsonb_array_elements(r.payload->'versions') ver,
+                    jsonb_array_elements(ver->'messages') m WHERE m->>'id'=f->>'message_id' LIMIT 1),'') AS before_text,
+                f->>'text' AS after_text,f->>'reason' AS reason,f->>'id' AS correction_id,
+                'app.avatar_workspaces' AS source_table,jsonb_build_object('root_id',r.root_id,'feedback',f) AS saved_record
+                FROM app.avatar_workspaces r,jsonb_array_elements(r.payload->'feedback') f
+                WHERE f->>'confirmed_at' IS NOT NULL AND f->>'state' IN ('confirmed','superseded')"""))
+            sources.append(sql.SQL("""SELECT concat('avatar_version:',r.user_id,':',v->>'id') AS event_key,
+                r.user_id,(v->>'created_at')::timestamptz AS event_at,v->>'created_at' AS recorded_at_raw,
+                'My Avatar対話更新' AS kind,
+                (SELECT a.payload->>'conversation_title' FROM app.avatar_conversations a WHERE a.user_id=r.user_id AND a.conversation_id=r.root_id) AS topic,
+                '' AS before_text,v->>'kind' AS after_text,'' AS reason,NULL::text AS correction_id,
+                'app.avatar_workspaces' AS source_table,jsonb_build_object('root_id',r.root_id,'version',v) AS saved_record
+                FROM app.avatar_workspaces r,jsonb_array_elements(r.payload->'versions') v WHERE v->>'kind'<>'original'"""))
         # The event table alone represents selection; heads/resolutions/presentations are not replicas of this event.
         add('app.news_selection_events', 'selection', 'r.event_id::text', "'ニュース選択'",
             title('r.selected_news_id'), after="CASE WHEN lower(r.none_selected) IN ('true','1') THEN '該当するニュースなし' ELSE r.selected_news_id END")
@@ -94,7 +117,7 @@ class HistoryQuery:
             raise ValueError('履歴の保存先がありません。')
         return sql.SQL(' UNION ALL ').join(sources)
 
-    def query(self, user_id=None, kinds=None, start=None, end=None, naive_zone='UTC', keyword=''):
+    def query(self, user_id=None, kinds=None, start=None, end=None, naive_zone='Asia/Tokyo', keyword=''):
         require_admin()
         if kinds and any(kind not in KINDS for kind in kinds):
             raise ValueError('履歴の種類が不正です。')
@@ -102,8 +125,8 @@ class HistoryQuery:
         from research_data import keyword_pattern
         pattern = keyword_pattern(keyword)
         if pattern:
-            conditions.append(sql.SQL("(e.user_id ILIKE %s ESCAPE '!' OR COALESCE(to_jsonb(p)->>'display_name','') ILIKE %s ESCAPE '!' OR e.kind ILIKE %s ESCAPE '!' OR e.topic ILIKE %s ESCAPE '!')"))
-            params.extend([pattern]*4)
+            conditions.append(sql.SQL("(e.user_id ILIKE %s ESCAPE '!' OR COALESCE(to_jsonb(p)->>'display_name','') ILIKE %s ESCAPE '!' OR e.kind ILIKE %s ESCAPE '!' OR e.topic ILIKE %s ESCAPE '!' OR e.before_text ILIKE %s ESCAPE '!' OR e.after_text ILIKE %s ESCAPE '!' OR e.reason ILIKE %s ESCAPE '!')"))
+            params.extend([pattern]*7)
         if user_id:
             conditions.append(sql.SQL('e.user_id=%s'))
             params.append(user_id)
@@ -121,11 +144,12 @@ class HistoryQuery:
             events=self.events(naive_zone), condition=condition)
         return base, params
 
-    def page(self, *, user_id=None, kinds=None, start=None, end=None, naive_zone='UTC', page=1, size=25, keyword=''):
+    def page(self, *, user_id=None, kinds=None, start=None, end=None, naive_zone='Asia/Tokyo', page=1, size=25, keyword='',sort='desc'):
         require_admin()
         if type(page) is not int or page < 1 or type(size) is not int or not 1 <= size <= 100:
             raise ValueError('ページ指定が不正です。')
         base, params = self.query(user_id, kinds, start, end, naive_zone, keyword)
+        if sort not in ('asc','desc'):raise ValueError('並び順が不正です。')
         current = sql.SQL('NULL::jsonb')
         if 'app.current_corrections' in self.reader.catalog():
             current = sql.SQL('(SELECT to_jsonb(c) FROM app.current_corrections c WHERE c.user_id=history.user_id AND c.correction_id=history.correction_id)')
@@ -133,13 +157,13 @@ class HistoryQuery:
             total = conn.execute(sql.SQL('SELECT count(*) FROM ({}) history').format(base), params).fetchone()[0]
             pages = max(1, (total + size - 1) // size)
             page = min(page, pages)
-            cursor = conn.execute(sql.SQL('SELECT history.*,{} AS current_record FROM ({}) history ORDER BY event_at DESC NULLS LAST,event_key DESC LIMIT %s OFFSET %s').format(current, base),
+            cursor = conn.execute(sql.SQL('SELECT history.*,{} AS current_record FROM ({}) history ORDER BY event_at {} NULLS LAST,event_key {} LIMIT %s OFFSET %s').format(current, base,sql.SQL(sort),sql.SQL(sort)),
                                   [*params, size, (page - 1) * size])
             names = [c.name for c in cursor.description]
             rows = [dict(zip(names, row)) for row in cursor.fetchall()]
         return {'total': total, 'page': page, 'pages': pages, 'rows': rows}
 
-    def counts(self, user_id, naive_zone='UTC'):
+    def counts(self, user_id, naive_zone='Asia/Tokyo'):
         require_admin()
         base, params = self.query(user_id=user_id, naive_zone=naive_zone)
         with self.reader.read() as conn:

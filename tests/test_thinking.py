@@ -51,7 +51,7 @@ class ThinkingTests(TestCase):
     def test_process_specific_call_sites(self):
         expected = {
             "dialogue_generator.py": ["low", "medium"],
-            "opinion_generator.py": ["minimal", "low", "low", "low"],
+            "opinion_generator.py": ["minimal", "low", "low"],
             "review_generator.py": ["minimal", "medium"],
             "speech_style.py": ["minimal"],
             "value_learning.py": ["medium"],

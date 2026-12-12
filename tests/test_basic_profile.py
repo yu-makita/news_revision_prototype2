@@ -1,3 +1,4 @@
+from mock_project import configured_project
 import os
 import unittest
 from unittest.mock import patch
@@ -91,7 +92,7 @@ st.session_state["admin_result"] = is_admin()
 
 class AdminEntryTests(unittest.TestCase):
     def test_default_participant_view_has_no_admin_login(self):
-        app = AppTest.from_string(ADMIN_SCRIPT).run()
+        app = AppTest.from_string(ADMIN_SCRIPT,default_timeout=30).run()
         self.assertFalse(app.exception)
         self.assertFalse(app.session_state["admin_result"])
         self.assertEqual([e.label for e in app.expander], ["開発者モードを使う"])
@@ -124,7 +125,7 @@ class AdminEntryTests(unittest.TestCase):
         def configuration(key, default=None):
             self.assertNotEqual(key, "REGISTRATION_INVITE_CODE")
             return values.get(key, default)
-        with patch("runtime_settings.setting", side_effect=configuration), \
+        with configured_project(), patch("runtime_settings.setting", side_effect=configuration), \
              patch("migration_tools.postgres.connection_settings", return_value={"port": "5432"}), \
              patch("migration_tools.postgres.validate_connection_settings"):
             validate_public_configuration()

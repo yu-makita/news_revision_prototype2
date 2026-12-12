@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, MagicMock, patch
 
 from migration_tools.sheets_backup import BACKUP_ROOT
 from migration_tools.vector_migration import export, load_export, prepare, load_prepared
@@ -177,15 +177,24 @@ class PgVectorPreparationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pinecone_client.delete_memory('P0001', 's1')
 
-    # 共有namespaceで検索しても所有者条件をサーバーに渡す関数
-    def test_shared_namespace_enforces_owner(self):
+    # 現行pgvectorでも、呼出側フィルターが所有者条件を置換できないことを検証する。
+    def test_pgvector_enforces_owner_even_with_conflicting_metadata_filter(self):
         import pinecone_client
-        with patch.dict(os.environ, {'RAG_BACKEND': 'pinecone', 'PINECONE_NAMESPACE': 'user-memories'}), \
-                patch.object(pinecone_client, 'get_pinecone_index') as factory:
+        from pgvector_memory import PgVectorMemoryStore
+        from mock_project import configured_project
+        backend=MagicMock();conn=backend.connection.return_value.__enter__.return_value
+        conn.execute.return_value.fetchall.return_value=[]
+        memory=PgVectorMemoryStore(backend,Mock())
+        with configured_project(),patch('pgvector_memory.PgVectorMemoryStore',return_value=memory), \
+                patch.object(memory,'ready_profile',return_value='synthetic-profile'), \
+                patch('pgvector_memory.encode_for_user',return_value=[1.]+[0.]*1023), \
+                patch.object(pinecone_client,'get_pinecone_index',side_effect=AssertionError('Pinecone is disabled')) as legacy:
             pinecone_client.search_memories('P0001', '話題', metadata_filter={'user_id': {'$eq': 'P0002'}})
-            call = factory.return_value.search.call_args.kwargs
-        self.assertEqual(call['namespace'], 'user-memories')
-        self.assertEqual(call['query']['filter']['$and'][0], {'user_id': {'$eq': 'P0001'}})
+        query,params=conn.execute.call_args.args
+        self.assertIn('WHERE v.user_id=%s AND v.profile_id=%s AND',query)
+        self.assertEqual(params[1:3],('P0001','synthetic-profile'))
+        self.assertIn('"P0002"',params) # JSON filter is AND-ed with the fixed owner
+        legacy.assert_not_called()
 
 
 if __name__ == '__main__':

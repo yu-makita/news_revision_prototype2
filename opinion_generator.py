@@ -122,10 +122,10 @@ main_issueは一般の人がそのまま答えられる、具体的な判断を�
 例：「AI証明の受容可能性」ではなく「AIの証明を人間が完全に理解していなくても解決と認めてよいと思いますか？」。
 例：「経済合理性と安全性のトレードオフ」ではなく「多少コストがかかっても、安全性が確認されるまで新技術の導入は待つべきだと思いますか？」。
 複数の論点を詰め込まず、好み・価値観・判断基準を問う。特定の回答へ誘導せず、記事にない前提を加えない。
-自然な一次元の軸が成立する場合だけ、記事固有の対立する立場を短い左右ラベルで定義し、
+記事に合う自然な一次元の主軸を必ず選び、記事固有の対立する立場を短い左右ラベルで定義し、
 主軸7件を左から右へ一方向に並べる。賛否に限らず重視する基準・慎重さでもよい。
 1は左端、2は左寄り、3はやや左寄り、4は自然な中間位置、5はやや右寄り、6は右寄り、7は右端。
-4を無理に中立にしない。極端な言葉で誘導しない。単に「少し・かなり」だけを変えない。
+4は中間的な立場を基本とする。極端な言葉で誘導しない。単に「少し・かなり」だけを変えない。
 隣接する判断条件・許容範囲に明確な違いを持たせ、途中で方向を逆転させない。
 別視点3件は記事に関連し、主軸とも互いとも異なる問いから1件ずつ作る。段階化しない。
 生成後、1→7の順序・隣接する意見の違い・全10件の重複を自己チェックする。
@@ -133,9 +133,7 @@ main_issueは一般の人がそのまま答えられる、具体的な判断を�
 左右のラベルと主軸7件がすべてその同じ質問への回答であり、1から7へ判断が一方向に変わるか確認し、question_alignedに記載する。
 例：「積極的に買いたいと思いますか？」なら左端は「積極的には買わない」、右端は「積極的に買いたい」と対応させる。
 質問が不自然、または両端・7段階と整合しなければ、質問と意見を一緒に作り直してから出力する。
-自然な軸がない、または順序を確認できない場合はis_fallbackをtrueにし、独立した10意見を作る。
-その場合も保存互換のため最初の7件をgradient_opinions、残り3件をalternative_perspectivesに格納する。
-フォールバックではleft_label/right_labelを空文字、axis_positionsを空配列とする。
+主軸が成立しなければ論点を選び直す。is_fallbackは必ずfalse。独立10意見に変更しない。
 JSONのみ出力する。形式：
 {
  "generation_version":"axis_v2", "is_fallback":false,
@@ -146,21 +144,19 @@ JSONのみ出力する。形式：
  "self_check":{"natural_axis":true,"ordered":true,"distinct":true,"question_natural":true,"question_aligned":true}
 }
 """
-    try:
-        response = call_llm(context + "\n" + specification, json_mode=True, temperature=0.7, thinking_level="low")
-        return validate_generated(json.loads(response), check_question=True)
-    except (ValueError, TypeError, KeyError):
-        # Never turn malformed/unordered output into an axis by assigning numbers.
-        fallback_prompt = (context + "\n" + specification +
-            "\n今回は必ずis_fallback=trueとして独立した10件を生成し直す。軸・段階順序を主張しない。")
+    for attempt in range(2):
+        prompt = context + "\n" + specification
+        if attempt:
+            prompt += "\n前回は主軸形式の検証に失敗しました。問いと1〜7の順序を再検討し、別視点8〜10を含む主軸形式で再生成してください。"
         try:
-            result = json.loads(call_llm(fallback_prompt, json_mode=True, temperature=0.5, thinking_level="low"))
-            result = validate_generated(result, check_question=True)
-            if result["is_fallback"] is not True:
-                raise ValueError("独立した意見形式ではありません。")
+            response = call_llm(prompt, json_mode=True, temperature=0.7 if not attempt else 0.5, thinking_level="low")
+            result = validate_generated(json.loads(response), check_question=True)
+            if result['is_fallback'] is not False:
+                raise ValueError('新規生成には主軸が必要です。')
             return result
-        except (ValueError, TypeError, KeyError) as exc:
-            raise RuntimeError("意見候補を生成できませんでした。再試行してください。") from exc
+        except (ValueError, TypeError, KeyError, RuntimeError):
+            if attempt:
+                raise RuntimeError("主軸の意見候補を生成できませんでした。再試行してください。") from None
 
 
 # 過去の意見履歴から判断傾向を推測し、今回の意見を予測する関数

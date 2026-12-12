@@ -1,0 +1,10 @@
+import {it,expect} from 'vitest';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {SourceDetails,ProposalEditor,type Source} from './AdminKnowledge';
+const source={key:'s',user_id:'P9001',root_id:'r',version_id:'v',feedback_id:'f',message_id:'m',kind:'correction',text:'材料を見る',reason:'原因を絞る',original_ai_text:'すぐ条件変更',context:'仮想の成形現場',created_at:'2026-12-12T00:00:00',learning_state:'draft',active:true,messages:[{speaker:'avatar',text:'すぐ条件変更'}]} satisfies Source;
+it('shows unchanged original correction and version even before learning',()=>{const html=renderToStaticMarkup(<SourceDetails source={source}/>);for(const value of ['材料を見る','原因を絞る','すぐ条件変更','仮想の成形現場','draft','バージョン：','元の会話（該当バージョン）'])expect(html).toContain(value)});
+const content={title:'材料確認',content:'材料を確認する',domains:['材料・設備'],tags:[],claim_type:'unspecified',conditions:'',details:{equipment:null}};
+const review={id:'r',status:'done',sources:[source],items:[],created_at:'2026-12-12T00:00:00'};
+const proposal={id:'p',status:'pending',ai:{action:'append',target_id:'k',explanation:'同じ条件の補足',extracted:[{refs:[{source_key:'s',quote:'材料を見る'}]}]},draft:content,before:{...content,id:'k',revision:1,sources:[source],relations:[],created_at:'2026-12-12T00:00:00',updated_at:'2026-12-12T00:00:00'}};
+it('shows before and proposed after with administrator confirmation and hold/reject controls',()=>{const html=renderToStaticMarkup(<ProposalEditor proposal={proposal} review={review} busy={false} onSave={async()=>{}}/>);for(const value of ['既存ノウハウ','提案・編集後の内容','追記として確定','保留','却下','製品・設備・適用条件'])expect(html).toContain(value)});
+it('confirmed proposals cannot be overwritten through the editor',()=>{const html=renderToStaticMarkup(<ProposalEditor proposal={{...proposal,status:'confirmed'}} review={review} busy={false} onSave={async()=>{}}/>);expect(html).not.toContain('として確定');expect(html).toContain('確定済み')});

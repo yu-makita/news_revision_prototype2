@@ -4,18 +4,23 @@ import unittest
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
+from mock_project import configured_project
 
 
 class RegistrationCompletionTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
+        self.stack.enter_context(configured_project())
         for name in ("runtime_settings.bootstrap_streamlit", "runtime_settings.validate_public_configuration",
                      "participant_auth.render_admin_access", "participant_ui.render_mode_switch"):
             self.stack.enter_context(patch(name))
         self.learning = self.stack.enter_context(patch("pages.value_review.render_common_value_review"))
         self.register = self.stack.enter_context(patch("pages.register_page.register_user", return_value="P0427"))
         self.stack.enter_context(patch("pages.login_page.user_exists", return_value=True))
+        # Registration/login routing is the subject here. Rendering My Avatar is
+        # covered separately and must not acquire a real pool or generate content.
+        self.avatar=self.stack.enter_context(patch('my_avatar.ui.render'))
 
     def app(self, registering=True):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30)
@@ -41,6 +46,7 @@ class RegistrationCompletionTests(unittest.TestCase):
         self.assertEqual(app.session_state["new_user_id"], "P0427")
         self.assertNotIn("ニュース推薦を開始", [b.label for b in app.button])
         self.learning.assert_not_called()
+        self.avatar.assert_not_called()
         app.run()
         self.assertFalse(app.exception)
         self.register.assert_called_once()
@@ -50,8 +56,7 @@ class RegistrationCompletionTests(unittest.TestCase):
         self.assertNotIn("new_user_id", app.session_state)
         self.assertEqual(app.session_state["user_id"], "P0427")
         self.assertIsNone(app.session_state["app_mode"])
-        self.assertIn("ニュース推薦を開始", [b.label for b in app.button])
-        self.assertIn("対話モードへ", [b.label for b in app.button])
+        self.avatar.assert_called_once_with('P0427')
         self.assertFalse(app.success)
 
     def test_failure_stays_on_registration_and_retry_reuses_request(self):
@@ -72,7 +77,7 @@ class RegistrationCompletionTests(unittest.TestCase):
         self.assertEqual([call.args[1] for call in self.register.call_args_list], [request, request])
         self.assertEqual(app.session_state["new_user_id"], "P0427")
 
-    def test_existing_login_goes_directly_to_existing_mode_selection(self):
+    def test_existing_login_goes_directly_to_my_avatar_without_registration(self):
         app = self.app(registering=False)
         app.text_input(key="participant_login_id").set_value("P0042")
         self.click(app, "ログイン")
@@ -80,8 +85,7 @@ class RegistrationCompletionTests(unittest.TestCase):
         self.assertEqual(app.session_state["user_id"], "P0042")
         self.assertNotIn("new_user_id", app.session_state)
         self.assertNotIn("アプリの使用を開始する", [b.label for b in app.button])
-        self.assertIn("ニュース推薦を開始", [b.label for b in app.button])
-        self.assertIn("対話モードへ", [b.label for b in app.button])
+        self.avatar.assert_called_once_with('P0042')
 
 
 if __name__ == "__main__":

@@ -291,7 +291,7 @@ def validate_raw_scope(row, ids):
     raise TransferError("raw_row_owner_not_verifiable")
 
 # 指定参加者のデータと必要な外部キー依存行だけを収集する関数
-def collect(conn, ids, schema, limit=100000):
+def collect(conn, ids, schema, limit=100000, *, include_daily_news=True):
     data = {}
     parent_columns={}
     for meta in schema.values():
@@ -321,7 +321,9 @@ def collect(conn, ids, schema, limit=100000):
     for t,row in list(data.values()):
         for key in ("news_id","selected_news_id","recommended_news_id"):
             if row.get(key): news_ids.add(row[key])
-    for table in ("app.daily_news","app.news_articles"):
+    # A refresh keeps the destination's common daily-news feed untouched.
+    # Mandatory article dependencies are still collected through foreign keys.
+    for table in (("app.daily_news","app.news_articles") if include_daily_news else ()):
         add(table,read_rows(conn,table,sql.SQL("news_id = ANY(%s)"),(sorted(news_ids),),limit))
     checked = set()
     while True:

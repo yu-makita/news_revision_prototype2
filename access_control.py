@@ -6,6 +6,21 @@ from functools import wraps
 _registration = ContextVar("registration_access", default=False)
 _shared_owner = ContextVar("shared_persona_owner", default=None)
 _admin_subject = ContextVar("admin_subject", default=None)
+_api_principal = ContextVar("avatar_api_principal", default=None)
+
+
+@contextmanager
+def api_identity(user_id=None, *, admin=False):
+    """Server-established API identity. Never populate from a client role/owner field."""
+    token = _api_principal.set((user_id, bool(admin)))
+    try:
+        yield
+    finally:
+        _api_principal.reset(token)
+
+
+def api_principal():
+    return _api_principal.get()
 
 
 def in_web_session():
@@ -14,6 +29,8 @@ def in_web_session():
 
 
 def actor():
+    if _api_principal.get() is not None:
+        return _api_principal.get()[0]
     if not in_web_session():
         return None
     import streamlit as st
@@ -29,6 +46,15 @@ def require_owner(user_id, *, write=False):
     if write:
         from evaluation_context import assert_learning_allowed
         assert_learning_allowed()
+    principal = _api_principal.get()
+    if principal is not None:
+        # Only the existing @registration_access transaction may create the new
+        # participant before an anonymous API caller has a session identity.
+        if principal == (None,False) and _registration.get():
+            return
+        if principal[0] == user_id or (principal[1] and _admin_subject.get() == user_id):
+            return
+        raise PermissionError("この参加者のデータにはアクセスできません。")
     if not in_web_session() or _registration.get():
         return
     uid = actor()
@@ -98,6 +124,8 @@ def shared_persona_read(function):
 
 
 def is_admin():
+    if _api_principal.get() is not None:
+        return _api_principal.get()[1]
     if not in_web_session():
         return False
     import streamlit as st
@@ -117,6 +145,10 @@ def admin_subject(user_id):
 
 
 def require_admin():
+    if _api_principal.get() is not None:
+        if not _api_principal.get()[1]:
+            raise PermissionError("管理者認証が必要です。")
+        return
     if in_web_session() and not is_admin():
         raise PermissionError("管理者認証が必要です。")
 

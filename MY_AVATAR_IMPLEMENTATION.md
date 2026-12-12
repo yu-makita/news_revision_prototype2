@@ -1,5 +1,7 @@
 # My Avatar 実装報告
 
+追加した React PWA / Python API の実装と検証は [PWA_IMPLEMENTATION.md](PWA_IMPLEMENTATION.md)、起動手順は [PWA_OPERATIONS.md](PWA_OPERATIONS.md) に記載しています。
+
 実装対象: `news_revision_prototype2`。本番SQL適用、17人分の本番バックフィル、commit、push、Cloudデプロイは未実施です。
 実Supabaseや実ユーザーの個人データには今回アクセスしていません。
 

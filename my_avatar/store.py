@@ -1,4 +1,5 @@
 """Owner-scoped storage. Existing guarded connection is the only DB entry point."""
+from performance_metrics import timed
 import json
 import uuid
 from contextlib import contextmanager
@@ -38,7 +39,41 @@ class AvatarStore:
     def evidence(self, uid):
         self.owner(uid)
         with self.db.connection() as conn:
-            return [r[0] for r in conn.execute('SELECT payload FROM app.avatar_evidence WHERE user_id=%s ORDER BY source_id', (uid,)).fetchall()]
+            rows=[r[0] for r in conn.execute('SELECT payload FROM app.avatar_evidence WHERE user_id=%s ORDER BY source_id', (uid,)).fetchall()]
+        invalid=self.invalidated(uid)
+        return [r for r in rows if r['source_id'] not in invalid]
+
+    def workspace_rows(self,uid):
+        if hasattr(self,'workspace_repo'):return self.workspace_repo.all(uid)
+        from .workspace import WorkspaceRepo
+        return WorkspaceRepo(self).all(uid)
+
+    def invalidated(self,uid,root=None):
+        self.owner(uid)
+        if root:
+            from .workspace import WorkspaceRepo
+            repo=getattr(self,'workspace_repo',None) or WorkspaceRepo(self)
+            return set((repo.get(uid,root) or {}).get('superseded',[]))
+        return {sid for row in self.workspace_rows(uid) for sid in row.get('superseded',[])}
+
+    def feedback_sources(self,uid):
+        self.owner(uid)
+        return [dict(source_id=e['source_id'],origin_id=e['source_id'],text=e.get('learning_route',{}).get('person_text',e['text']),reason='' if e.get('learning_route') else e['reason'],confirmed=True,feedback_kind=e['kind'])
+                for row in self.workspace_rows(uid) for e in row['feedback'] if e['state']=='confirmed' and e.get('learning_route',{}).get('person_model',True) and (row.get('study_mode')!='onishi' or e.get('learning_route',{}).get('person_model') is True)]
+
+    def learning_history(self,uid):
+        self.owner(uid)
+        with self.db.connection() as conn:
+            rows=conn.execute('''SELECT u.source_id,u.value_type,u.before_payload,u.after_payload,u.created_at,u.metadata,e.payload
+                FROM app.avatar_value_updates u LEFT JOIN app.avatar_evidence e ON e.user_id=u.user_id AND e.source_id=u.source_id
+                WHERE u.user_id=%s ORDER BY u.created_at,u.source_id,u.value_type''',(uid,)).fetchall()
+        labels={e['source_id']:dict(kind=e['kind'],text=e['text'],message_id=e['message_id'],state=e['state'],confirmation_id=e.get('batch_id'),confirmed_at=e.get('confirmed_at')) for row in self.workspace_rows(uid) for e in row['feedback']}
+        for r in self.corrections(uid):labels.setdefault('avatar:'+r['id'],dict(kind='correction',text=r['text'],message_id=f"{r['conversation_id']}:{r['turn_index']}"))
+        for r in self.legacy_sources(uid):labels.setdefault(r['source_id'],dict(kind='legacy',text=r['text']))
+        invalid=self.invalidated(uid)
+        from .value_report import value_report
+        return [dict(source_id=r[0],value=r[1],before=r[2],after=r[3],created_at=str(r[4]),evidence=labels.get(r[0],dict(kind='legacy',text='以前に保存された学習根拠')),active=r[0] not in invalid,
+                     report=value_report(r[1],r[2],r[3],r[5],r[6])) for r in rows]
 
     def learn(self, uid, evidence, config, metadata):
         self.owner(uid, True)
@@ -55,7 +90,7 @@ class AvatarStore:
             rows = self.evidence(uid)
             previous = {p['value']: p for p in self.profiles(uid)}
             for value in VALUES:
-                after = calculate(rows, value, previous.get(value, {}).get('prior', 0), config)
+                after = calculate(rows, value, previous.get(value, {}).get('prior', 0), config,explain=True)
                 conn.execute('''INSERT INTO app.avatar_value_profiles(user_id,value_type,payload) VALUES(%s,%s,%s::jsonb)
                     ON CONFLICT(user_id,value_type) DO UPDATE SET payload=EXCLUDED.payload,updated_at=now()''', (uid, value, json.dumps(after, ensure_ascii=False)))
                 conn.execute('''INSERT INTO app.avatar_value_updates(user_id,source_id,value_type,before_payload,after_payload,metadata)
@@ -63,13 +98,15 @@ class AvatarStore:
                     (uid, evidence['source_id'], value, json.dumps(previous.get(value)), json.dumps(after, ensure_ascii=False), json.dumps(metadata)))
         return True
 
+    @timed('avatar.initialize')
     def initialize(self, uid, config):
         self.owner(uid, True)
         # Big Five is too weak for a fixed crosswalk: explicit neutral prior.
         with self.db.transaction() as conn:
-            for value in VALUES:
-                conn.execute('''INSERT INTO app.avatar_value_profiles(user_id,value_type,payload) VALUES(%s,%s,%s::jsonb)
-                    ON CONFLICT DO NOTHING''', (uid, value, json.dumps(calculate([], value, config=config), ensure_ascii=False)))
+            rows=[dict(value=value,payload=calculate([],value,config=config)) for value in VALUES]
+            conn.execute('''INSERT INTO app.avatar_value_profiles(user_id,value_type,payload)
+                SELECT %s, entry->>'value', entry->'payload' FROM jsonb_array_elements(%s::jsonb) AS entry
+                ON CONFLICT DO NOTHING''', (uid,json.dumps(rows,ensure_ascii=False)))
 
     def conversations(self, uid, limit=60):
         self.owner(uid)
@@ -93,10 +130,34 @@ class AvatarStore:
             row = conn.execute("SELECT conversation_id::text FROM app.avatar_conversations WHERE user_id=%s AND daily_date=%s AND mode='daily'", (uid, day)).fetchone()
         return self.conversation(uid, row[0]) if row else None
 
-    def save_conversation(self, uid, payload, snapshot, day=None):
+    def generated(self, uid, generation_key):
+        self.owner(uid)
+        with self.db.connection() as conn:
+            row=conn.execute('SELECT conversation_id::text FROM app.avatar_conversations WHERE user_id=%s AND generation_key=%s',
+                             (uid,generation_key)).fetchone()
+        return self.conversation(uid,row[0]) if row else None
+
+    def latest_user_growth(self,uid,value):
+        self.owner(uid)
+        with self.db.connection() as conn:
+            row=conn.execute("""SELECT conversation_id::text FROM app.avatar_conversations
+                WHERE user_id=%s AND mode='growth' AND target_value=%s AND generation_key LIKE 'user-growth:%%'
+                ORDER BY created_at DESC,conversation_id DESC LIMIT 1""",(uid,value)).fetchone()
+        return self.conversation(uid,row[0]) if row else None
+
+    @timed('avatar.save_conversation')
+    def save_conversation(self, uid, payload, snapshot, day=None, generation_key=None):
         self.owner(uid, True)
         cid = str(uuid.uuid4())
         with self.db.transaction() as conn:
+            if generation_key is not None:
+                row=conn.execute('''INSERT INTO app.avatar_conversations(user_id,conversation_id,mode,daily_date,target_value,payload,persona_snapshot,generation_key)
+                    VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s) ON CONFLICT DO NOTHING RETURNING conversation_id''',
+                    (uid,cid,payload['conversation_mode'],day,payload['target_value_type'],json.dumps(payload,ensure_ascii=False),
+                     json.dumps(snapshot,ensure_ascii=False,default=str),generation_key)).fetchone()
+                if row:
+                    return self.conversation(uid,cid)
+                return self.generated(uid,generation_key) or self.daily(uid,day)
             row = conn.execute('''INSERT INTO app.avatar_conversations(user_id,conversation_id,mode,daily_date,target_value,payload,persona_snapshot)
                 VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb) ON CONFLICT DO NOTHING RETURNING conversation_id''',
                 (uid, cid, payload['conversation_mode'], day, payload['target_value_type'], json.dumps(payload, ensure_ascii=False), json.dumps(snapshot, ensure_ascii=False, default=str))).fetchone()
@@ -115,7 +176,8 @@ class AvatarStore:
             params.append(cid)
         with self.db.connection() as conn:
             rows = conn.execute(query + ' ORDER BY c.created_at', params).fetchall()
-        return [dict(zip(('id','conversation_id','turn_index','text','reason','created_at','status','analysis'), r)) for r in rows]
+        invalid=self.invalidated(uid,cid)
+        return [dict(dict(zip(('id','conversation_id','turn_index','text','reason','created_at','status','analysis'),r)),active=('avatar:'+str(r[0])) not in invalid) for r in rows]
 
     def updates(self, uid, correction_id):
         self.owner(uid)

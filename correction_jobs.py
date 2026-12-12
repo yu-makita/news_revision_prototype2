@@ -158,12 +158,12 @@ class CorrectionJobs:
                 WHERE user_id=%s AND status<>'succeeded' GROUP BY status''', (user_id,)).fetchall())
 
     # 本人の失敗ジョブだけを明示的に再試行待ちへ戻す関数
-    def retry(self, user_id):
+    def retry(self, user_id, correction_id=None):
         from access_control import require_owner
         require_owner(user_id, write=True)
         with self.database.transaction() as conn:
             conn.execute('''UPDATE private.correction_jobs SET status='pending',attempts=0,available_at=now(),last_error_code=NULL
-                WHERE user_id=%s AND status IN ('retry','dead')''', (user_id,))
+                WHERE user_id=%s AND status IN ('retry','dead') AND (%s::text IS NULL OR correction_id=%s)''', (user_id, correction_id, correction_id))
 
 
 # 現在版の同期と従来の共通価値観候補抽出を同じ必須保存内で予約する関数

@@ -10,7 +10,7 @@ from research_history import KINDS
 from history_presentation import record_details, details_html
 
 
-def render_current_records(reader, table, label, user_id, *, start=None, end=None, naive_zone='UTC', utc=False):
+def render_current_records(reader, table, label, user_id, *, start=None, end=None, naive_zone='Asia/Tokyo', utc=False):
     from admin_table_controls import toolbar,page_state,footer
     prefix='admin_current_records'
     filters,download=toolbar(prefix,user_id=user_id,start=start,end=end)
@@ -40,7 +40,7 @@ def render_current_records(reader, table, label, user_id, *, start=None, end=Non
         st.html(details_html(record_details(result['rows'][selected[0]],naive_zone,utc)))
 
 
-def render_history(reader, prefix, *, user_id=None, start=None, end=None, naive_zone='UTC', utc=False):
+def render_history(reader, prefix, *, user_id=None, start=None, end=None, naive_zone='Asia/Tokyo', utc=False):
     from admin_table_controls import toolbar, page_state, footer
     filters, download = toolbar(prefix,kinds=KINDS,user_id=user_id,start=start,end=end)
     if filters['start'] and filters['end'] and filters['start']>filters['end']:
@@ -65,7 +65,7 @@ def render_history(reader, prefix, *, user_id=None, start=None, end=None, naive_
                        'ニュースタイトル・対話テーマ・記録の概要':st.column_config.TextColumn(width='large')},
         on_select='rerun', selection_mode='single-row', key=key+f'_table_{size}_{result["page"]}_{row_signature}')
     footer(prefix,result,size)
-    st.caption('履歴は複製を除外。氏名は現在のプロフィール。日時はJST・不明分は末尾（未指定日時は選択した解釈）。現在状態は別表示です。')
+    st.caption('履歴は複製を除外。氏名は現在のプロフィール。日時はJST・不明分は末尾（未指定日時も日本時間）。現在状態は別表示です。')
     indices = selected.get('selection', {}).get('rows', [])
     if indices and 0 <= indices[0] < len(result['rows']):
         st.markdown('#### 選択した記録の詳細')
@@ -77,7 +77,7 @@ def list_research_participants():
     return [(row['user_id'],) for row in ResearchReader().participants()]
 
 
-def render_export_table(reader,table,*,start=None,end=None,naive_zone='UTC',utc=False):
+def render_export_table(reader,table,*,start=None,end=None,naive_zone='Asia/Tokyo',utc=False):
     from admin_table_controls import toolbar,page_state,footer
     prefix='admin_export'
     filters,download=toolbar(prefix,start=start,end=end,allow_user='user_id' in reader.columns(table))
@@ -101,7 +101,7 @@ def render_export_table(reader,table,*,start=None,end=None,naive_zone='UTC',utc=
             st.json(clean(result['rows']),expanded=False)
 
 
-def render_page(reader, table, prefix, *, user_id=None, start=None, end=None, extra=None, naive_zone='UTC', utc=False):
+def render_page(reader, table, prefix, *, user_id=None, start=None, end=None, extra=None, naive_zone='Asia/Tokyo', utc=False):
     if table not in reader.catalog():
         st.info(f'{table} はこのDBにありません。')
         return
@@ -134,9 +134,8 @@ def show_admin_page():
     st.caption('読み取り専用｜表示・CSV出力は現在のページ単位です。認証情報・内部エラー詳細は除外します。')
     reader = ResearchReader()
     with st.expander('日時の表示・絞り込み'):
-        naive_zone = st.selectbox('タイムゾーン未指定の保存日時の解釈', ['UTC', 'Asia/Tokyo'], key='admin_naive_zone')
-        st.caption('未指定の日時は保存元のタイムゾーンを特定できません。Cloudの記録は通常UTC、旧ローカル記録は日本時間の場合があります。保存値も併記します。')
-        utc = st.checkbox('UTCも表示', key='admin_show_utc')
+        naive_zone, utc = 'Asia/Tokyo', False
+        st.caption('日時の表示・未指定日時の解釈は日本時間です。')
         date_filter = st.checkbox('日時で絞り込む（日本時間）', key='admin_date_filter')
         start = end = None
         if date_filter:

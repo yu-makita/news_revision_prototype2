@@ -42,7 +42,7 @@ class OpinionStructureTests(unittest.TestCase):
             self.assertEqual(options[str(position)], result["gradient_opinions"][position - 1])
         self.assertEqual(options["10"], "別の意見10")
 
-    def test_invalid_generation_falls_back_without_inventing_order(self):
+    def test_invalid_generation_retries_axis_without_inventing_order(self):
         bad_cases = [None, [], {}, "invalid JSON"]
         for field, value in [("axis_positions", [7, 6, 5, 4, 3, 2, 1]),
                              ("left_label", ""), ("opinion_ids", list(range(1, 11))),
@@ -52,28 +52,31 @@ class OpinionStructureTests(unittest.TestCase):
             bad_cases.append(data)
         for bad in bad_cases:
             with self.subTest(bad=bad):
-                result, llm = self.generate([json.dumps(bad), json.dumps(fallback_data())])
-                self.assertTrue(result["is_fallback"])
-                self.assertFalse(uses_axis(result))
+                result, llm = self.generate([json.dumps(bad), json.dumps(axis_data())])
+                self.assertFalse(result["is_fallback"])
+                self.assertTrue(uses_axis(result))
                 self.assertEqual(llm.call_count, 2)
 
-    def test_no_axis_uses_direct_fallback(self):
-        result, llm = self.generate([json.dumps(fallback_data())])
-        self.assertTrue(result["is_fallback"])
-        self.assertEqual(llm.call_count, 1)
+    def test_provider_failure_retries_same_axis_contract(self):
+        result,llm=self.generate([RuntimeError('provider unavailable'),json.dumps(axis_data())])
+        self.assertFalse(result['is_fallback']);self.assertEqual(llm.call_count,2)
+
+    def test_no_axis_retries_then_errors(self):
+        with self.assertRaises(RuntimeError):
+            self.generate([json.dumps(fallback_data()), json.dumps(fallback_data())])
 
     def test_noun_phrase_or_unaligned_question_triggers_regeneration(self):
         for question in ("限定販売かつ高価な季節限定フラペチーノの購入価値",
                          "AIによる数学的証明の受容可能性？", "新技術導入についてどう思いますか？"):
             bad = axis_data()
             bad["main_issue"] = question
-            result, llm = self.generate([json.dumps(bad), json.dumps(fallback_data())])
+            result, llm = self.generate([json.dumps(bad), json.dumps(axis_data())])
             self.assertEqual(llm.call_count, 2)
             self.assertNotEqual(result["main_issue"], question)
         bad = axis_data()
         bad["self_check"]["question_aligned"] = False
-        result, llm = self.generate([json.dumps(bad), json.dumps(fallback_data())])
-        self.assertTrue(result["is_fallback"])
+        result, llm = self.generate([json.dumps(bad), json.dumps(axis_data())])
+        self.assertFalse(result["is_fallback"])
         self.assertEqual(llm.call_count, 2)
 
     def test_new_question_checks_do_not_change_saved_axis_eligibility(self):
