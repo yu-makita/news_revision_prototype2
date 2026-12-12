@@ -10,10 +10,17 @@ from migration_tools.schema import COLUMNS
 
 # Actionsの環境変数だけを使い証明書とホスト名を検証して接続する関数
 def connect_batch():
-    from connection_guard import require_service_enabled
+    from connection_guard import require_service_enabled, ConnectionProtectionError
     from migration_tools.postgres import connect, connection_settings
     require_service_enabled("batch")
-    return connect(connection_settings())
+    try:
+        return connect(connection_settings())
+    except ConnectionProtectionError:
+        raise # Guard diagnostics are fixed strings, never driver/DSN details.
+    except Exception:
+        # DB client errors may embed credentials/DSNs. Preserve the failure but
+        # never expose the original exception through this batch boundary.
+        raise RuntimeError('日次ニュース用DBへの接続に失敗しました。接続設定を確認してください。') from None
 
 
 # 同日とニュースIDを一意キーとして原本監査付きで全件を原子的に保存する関数

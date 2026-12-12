@@ -51,7 +51,7 @@ def unique_evidence(rows, config=LearningConfig()):
     """Original IDs first; near-identical confirmed text contributes only once."""
     result, origins, texts = [], set(), []
     for row in sorted(rows, key=lambda r: str(r['source_id'])):
-        if row.get('confirmed') is not True:
+        if row.get('confirmed') is not True or row.get('active') is False:
             continue
         origin = row.get('origin_id') or row['source_id']
         text = normalized(row.get('text', '') + '\n' + row.get('reason', ''))
@@ -65,13 +65,14 @@ def unique_evidence(rows, config=LearningConfig()):
     return result
 
 
-def calculate(rows, value, prior=0, config=LearningConfig()):
+def calculate(rows, value, prior=0, config=LearningConfig(), explain=False):
     if value not in VALUES:
         raise ValueError('Unknown Schwartz value')
     prior = number(prior, -100, 100)
     evidence = unique_evidence(rows, config)
     numerator, denominator = config.prior_weight * prior, config.prior_weight
     items = []
+    score_inputs=[]
     for row in evidence:
         item = next((a for a in row.get('assessments', []) if a['value'] == value), None)
         if item is None:
@@ -82,27 +83,54 @@ def calculate(rows, value, prior=0, config=LearningConfig()):
             continue
         numerator += r * s
         denominator += r
+        score_inputs.append(dict(source_id=row['source_id'],relevance=r,importance=s,numerator=r*s))
         items.append((row, item, r / 100))
     score = 50 + (numerator / denominator if denominator else 0) / 2
-    q = min(100, 100 * sum(r for _, _, r in items) / config.quantity_target)
-    contexts = []
-    for situation in sorted({normalized(a['situation']) for _, a, _ in items if a.get('situation', '').strip()}):
-        if not any(SequenceMatcher(None,situation,old).ratio() >= config.similarity for old in contexts):
-            contexts.append(situation)
-    d = min(100, 100 * len(contexts) / config.diversity_target)
-    # Specificity requires actual user-supplied reasons/conditions; AI cannot manufacture it.
-    c = (sum(100 * sum(bool(str(a.get(k, '')).strip()) for k in ('reason', 'priority', 'exception')) / 3 * r
-             for _, a, r in items) / sum(r for _, _, r in items)) if items else 0
-    uncertainty = max((number(a.get('uncertainty', 0), 0, 100) for _, a, _ in items), default=0)
-    learning = (.4 * q + .3 * d + .3 * c) * (1 - uncertainty / 100)
-    return dict(value=value, score=round(score, 2), learning=round(learning, 2),
+    # Coverage is additive over exact canonical originals, separate from confidence.
+    # Do not use greedy fuzzy clustering: inserting a bridge can change representatives.
+    def canonical(text):return ''.join(c for c in normalized(text) if not unicodedata.category(c).startswith('P'))
+    groups = {}
+    contexts = set()
+    group_sources={}
+    for row in rows:
+        if row.get('confirmed') is not True or row.get('active') is False:
+            continue
+        a = next((a for a in row.get('assessments', []) if a['value']==value), None)
+        if not a:continue
+        r = number(a['relevance'],0,100)/100
+        if not r:continue
+        key = (canonical(row.get('text','')),canonical(row.get('reason','')))
+        if not any(key):continue
+        # A user reason and grounded priority/exception add specificity, not model confidence.
+        original = normalized(row.get('text','')+' '+row.get('reason',''))
+        detail = sum(bool(normalized(a.get(k,''))) and normalized(a[k]) in original
+                     for k in ('reason','priority','exception'))/3
+        detail = max(detail, 1/3 if str(row.get('reason','')).strip() else 0)
+        old=groups.get(key,(0,0))
+        groups[key]=(max(old[0],r),max(old[1],r*detail))
+        group_sources.setdefault(key,[]).append(row['source_id'])
+        context=normalized(row.get('context') or a.get('situation',''))
+        if context:contexts.add(context)
+    q=min(100,100*sum(r for r,_ in groups.values())/config.quantity_target)
+    d=min(100,100*len(contexts)/config.diversity_target)
+    c=min(100,100*sum(detail for _,detail in groups.values())/config.quantity_target)
+    uncertainty = max((number(a.get('uncertainty',0),0,100) for _,a,_ in items),default=0)
+    learning=.4*q+.3*d+.3*c
+    result=dict(value=value, score=round(score, 2), learning=round(learning, 2),
                 q=round(q, 2), d=round(d, 2), c=round(c, 2), uncertainty=uncertainty,
                 evidence_ids=[row['source_id'] for row, _, _ in items], prior=prior,
                 interpretation=' / '.join(a['interpretation'] for _, a, _ in items[-3:]),
                 unknowns=list(dict.fromkeys(a['unknown'] for _, a, _ in items if a.get('unknown'))),
                 conditions=[a['situation'] + ': ' + a.get('priority', '') for _, a, _ in items],
                 confirmation_status='user_evidence_ai_interpretation' if items else 'unconfirmed_hypothesis',
-                version=VERSION)
+                version=VERSION,learning_version='evidence-coverage-2')
+    if explain:
+        result['calculation']=dict(version='calculation-1',config=dict(prior_weight=config.prior_weight,quantity_target=config.quantity_target,diversity_target=config.diversity_target,similarity=config.similarity),
+                    score=dict(formula='50 + (w0*p0 + sum(R*S))/(w0 + sum(R))/2',prior=prior,prior_weight=config.prior_weight,numerator=numerator,denominator=denominator,raw_score=score,inputs=score_inputs,
+                               excluded_source_ids=[r['source_id'] for r in rows if r.get('confirmed') is True and r.get('active') is not False and r['source_id'] not in {e['source_id'] for e in evidence}]),
+                    coverage=dict(formula='0.4*Q + 0.3*D + 0.3*C',q=q,d=d,c=c,quantity_contribution=.4*q,diversity_contribution=.3*d,specificity_contribution=.3*c,
+                                  contexts=sorted(contexts),groups=[dict(source_ids=group_sources[key],relevance=r,detail=detail) for key,(r,detail) in groups.items()]))
+    return result
 
 
 def choose_growth(profiles, recent=()):

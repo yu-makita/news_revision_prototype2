@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import MagicMock,patch
 from streamlit.testing.v1 import AppTest
+from mock_project import configured_project
 from participant_id_recovery import RecoveryResult,recover_participant_id
 
 
@@ -60,6 +61,7 @@ class RecoveryBoundaryTests(unittest.TestCase):
 class RecoveryUITests(unittest.TestCase):
     def setUp(self):
         self.stack=ExitStack(); self.addCleanup(self.stack.close)
+        self.stack.enter_context(configured_project())
         for name in ('runtime_settings.bootstrap_streamlit','runtime_settings.validate_public_configuration',
                      'participant_auth.render_admin_access','participant_ui.render_mode_switch'):
             self.stack.enter_context(patch(name))

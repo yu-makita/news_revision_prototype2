@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
+from mock_project import configured_project
 
 
 class NewsModeAccessTests(unittest.TestCase):
@@ -10,10 +11,11 @@ class NewsModeAccessTests(unittest.TestCase):
         import streamlit as st
         def home():
             st.text_area('回答の下書き',key='review_probe')
-        with patch.dict(os.environ,{'ADMIN_ACCESS_CODE':'0000'}), \
+        with configured_project(), patch.dict(os.environ,{'ADMIN_ACCESS_CODE':'0000'}), \
              patch('pages.admin_page.ResearchReader') as reader, \
              patch('pages.login_page.user_exists',return_value=True), \
              patch('pages.home_page.show_home_page',side_effect=home), \
+             patch('my_avatar.ui.render') as avatar, \
              patch('pages.value_review.render_common_value_review'), \
              patch('pages.value_review.render_deferred_status'), \
              patch('pages.correction_ui.render_correction_editor'):
@@ -31,11 +33,15 @@ class NewsModeAccessTests(unittest.TestCase):
             next(t for t in app.text_input if t.label=='参加者ID').set_value('P1').run()
             click('ログイン')
             app.session_state['app_mode']='news'
-            app.run()
+            app.radio(key='ui_mode').set_value('開発者').run()
             app.text_area(key='review_probe').set_value('途中の回答').run()
             for mode in ('開発者','ユーザー','開発者'):
                 app.radio(key='ui_mode').set_value(mode).run()
-                self.assertEqual(app.text_area(key='review_probe').value,'途中の回答')
+                self.assertEqual(app.session_state['review_probe'],'途中の回答')
+                if mode=='ユーザー':
+                    avatar.assert_called_with('P1')
+                    self.assertFalse(any(t.key=='review_probe' for t in app.text_area))
+                else:self.assertEqual(app.text_area(key='review_probe').value,'途中の回答')
             click('研究データ管理')
             self.assertFalse(app.radio)
             click('ニュース推薦の動作確認へ')

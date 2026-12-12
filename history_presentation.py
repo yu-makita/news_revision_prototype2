@@ -1,10 +1,9 @@
 """Human-readable history tables; no database access or inferred participant content."""
-from datetime import timezone
 from html import escape
 from research_data import clean, instant, JST
 
 
-def history_overview(rows, naive_zone='UTC'):
+def history_overview(rows, naive_zone='Asia/Tokyo'):
     result = []
     for raw in rows:
         row = clean(raw)
@@ -21,7 +20,7 @@ def history_overview(rows, naive_zone='UTC'):
     return result
 
 
-def history_details(raw, naive_zone='UTC', utc=False):
+def history_details(raw, naive_zone='Asia/Tokyo', utc=False):
     row = clean(raw)
     saved = row.get('saved_record') or {}
     items = []
@@ -30,9 +29,6 @@ def history_details(raw, naive_zone='UTC', utc=False):
             items.append((label, str(value)))
     dt = instant(row.get('event_at'), naive_zone)
     add('日時（JST）', dt.astimezone(JST).isoformat(sep=' ', timespec='seconds') if dt else None)
-    add('日時（保存値）', row.get('recorded_at_raw'))
-    if utc and dt:
-        add('日時（UTC）', dt.astimezone(timezone.utc).isoformat(sep=' ', timespec='seconds'))
     add('ユーザー名・参加者ID', str(row.get('display_name') or row['user_id']) + '（' + row['user_id'] + '）')
     kind = row['kind']
     add('記録の種類', kind)
@@ -96,7 +92,7 @@ def details_html(items):
     </style><div class="history-detail-scroll"><table class="history-detail"><thead><tr><th>項目名</th><th>保存内容</th></tr></thead><tbody>''' + body + '</tbody></table></div>'
 
 
-def record_details(raw, naive_zone='UTC', utc=False):
+def record_details(raw, naive_zone='Asia/Tokyo', utc=False):
     row = clean(raw)
     labels = {'display_name':'氏名・表示名','user_id':'参加者ID','age':'年齢','affiliation':'所属・部署','position':'役職・立場',
               'gender':'性別','occupation':'職業','prefecture':'居住地','interests':'興味分野',
@@ -123,8 +119,6 @@ def record_details(raw, naive_zone='UTC', utc=False):
         if row.get(field):
             dt = instant(row[field],naive_zone)
             items.append((label+'（JST）',dt.astimezone(JST).isoformat(sep=' ',timespec='seconds')) if dt else (label+'（保存値）',str(row[field])))
-            if utc and dt:
-                items.append((label+'（UTC）',dt.astimezone(timezone.utc).isoformat(sep=' ',timespec='seconds')))
     return items
 
 

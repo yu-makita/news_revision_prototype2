@@ -1,7 +1,7 @@
 """Read-only, administrator-only research browsing. No mutation or AI calls."""
 import csv
 from contextlib import contextmanager
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta
 import io
 import json
 import re
@@ -18,7 +18,7 @@ current_corrections individual_values current_individual_values individual_value
 common_values current_common_values common_value_feedback common_value_evidence common_value_heads'''.split()
 RAG_TABLES = '''documents embedding_profiles outbox pgvector_backend pgvector_heads pgvector_memories
 pgvector_searchable pgvector_versions pinecone_archive sync_receipts'''.split()
-TABLES = tuple(['app.' + t for t in APP_TABLES] + ['rag.' + t for t in RAG_TABLES] + ['private.correction_jobs'])
+TABLES = tuple(['app.' + t for t in APP_TABLES] + ['rag.' + t for t in RAG_TABLES] + ['private.correction_jobs'] + ['app.'+t for t in ('avatar_conversations','avatar_corrections','avatar_evidence','avatar_value_profiles','avatar_value_updates','avatar_daily_slots','avatar_workspaces')])
 HIDDEN = {'embedding', 'source_vector', 'vector_bytes', 'lease_token', 'lease_until'}
 ERROR_FIELDS = {'sync_error', 'last_error', 'error'}
 TIME_FIELDS = ('created_at', 'shown_at', 'fetched_at', 'published_at', 'updated_at', 'synced_at', 'activated_at', 'ingested_at')
@@ -53,27 +53,33 @@ def clean(value, key=''):
     return value
 
 
-def instant(value, naive_zone='UTC'):
+def instant(value, naive_zone='Asia/Tokyo'):
     if not value:
         return None
     try:
         result = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        return result.replace(tzinfo=ZoneInfo(naive_zone)) if result.tzinfo is None else result
+        return result.replace(tzinfo=JST) if result.tzinfo is None else result.astimezone(JST)
     except (ValueError, TypeError):
         return None
 
 
-def display_rows(rows, naive_zone='UTC', utc=False):
+def display_value(value, key=''):
+    """Presentation only: keep raw storage intact, including explicit offsets."""
+    if (key.endswith('_at') or key.endswith('_at_raw') or key in ('timestamp','datetime')) and (dt := instant(value)):
+        return dt.isoformat(sep=' ', timespec='seconds')
+    if isinstance(value,dict):return {k:display_value(v,k) for k,v in value.items()}
+    if isinstance(value,list):return [display_value(v) for v in value]
+    return value
+
+
+def display_rows(rows, naive_zone='Asia/Tokyo', utc=False):
     result = []
     for row in rows:
         item = {}
         for key, value in row.items():
-            safe = clean(value, key)
-            if key.endswith('_at') and (dt := instant(value, naive_zone)):
+            safe = display_value(clean(value, key), key)
+            if (key.endswith('_at') or key.endswith('_at_raw') or key in ('timestamp','datetime')) and (dt := instant(value, naive_zone)):
                 item[key + ' (JST)'] = dt.astimezone(JST).isoformat(sep=' ', timespec='seconds')
-                if utc:
-                    item[key + ' (UTC)'] = dt.astimezone(timezone.utc).isoformat(sep=' ', timespec='seconds')
-                item[key + ' (保存値)'] = str(value)
             else:
                 item[key] = json.dumps(safe, ensure_ascii=False, default=str) if isinstance(safe, (dict, list)) else safe
         result.append(item)
@@ -102,7 +108,7 @@ class ResearchReader:
         from research_history import HistoryQuery
         return HistoryQuery(self).page(**filters)
 
-    def history_counts(self, user_id, naive_zone='UTC'):
+    def history_counts(self, user_id, naive_zone='Asia/Tokyo'):
         require_admin()
         from research_history import HistoryQuery
         return HistoryQuery(self).counts(user_id, naive_zone)
@@ -127,7 +133,7 @@ class ResearchReader:
         require_admin()
         with self.database.connection() as conn, conn.transaction():
             conn.execute('SET TRANSACTION READ ONLY')
-            conn.execute("SET LOCAL TIME ZONE 'UTC'")
+            conn.execute("SET LOCAL TIME ZONE 'Asia/Tokyo'")
             conn.execute("SET LOCAL statement_timeout='8s'")
             yield conn
 
@@ -151,9 +157,10 @@ class ResearchReader:
             raise ValueError('閲覧対象のテーブルではありません。')
         return self.catalog()[table]
 
-    def timestamp(self, table, naive_zone='UTC', field=None):
+    def timestamp(self, table, naive_zone='Asia/Tokyo', field=None):
         if naive_zone not in ('UTC', 'Asia/Tokyo'):
             raise ValueError('日時の解釈が不正です。')
+        naive_zone = 'Asia/Tokyo'
         columns = self.columns(table)
         col = field if field in TIME_FIELDS and field in columns else next((c for c in TIME_FIELDS if c in columns), None)
         if col is None:
@@ -166,7 +173,7 @@ class ResearchReader:
             CASE WHEN {c}::text ~ '(Z|[+-][0-9]{{2}}:?[0-9]{{2}})$' THEN {c}::timestamptz
                  ELSE {c}::timestamp AT TIME ZONE {zone} END END""").format(c=identifier, zone=sql.Literal(naive_zone))
 
-    def where(self, table, user_id=None, start=None, end=None, extra=None, naive_zone='UTC', keyword=''):
+    def where(self, table, user_id=None, start=None, end=None, extra=None, naive_zone='Asia/Tokyo', keyword=''):
         columns = self.columns(table)
         clauses, params = [], []
         pattern = keyword_pattern(keyword)
@@ -213,7 +220,7 @@ class ResearchReader:
             params.append(datetime.combine(end + timedelta(days=1), time.min, JST))
         return sql.SQL(' AND ').join(clauses) if clauses else sql.SQL('true'), params
 
-    def page(self, table, *, user_id=None, start=None, end=None, extra=None, page=1, size=25, naive_zone='UTC', keyword=''):
+    def page(self, table, *, user_id=None, start=None, end=None, extra=None, page=1, size=25, naive_zone='Asia/Tokyo', keyword=''):
         require_admin()
         if type(page) is not int or page < 1 or type(size) is not int or not 1 <= size <= 100:
             raise ValueError('ページ指定が不正です。')
@@ -247,7 +254,7 @@ class ResearchReader:
                 [f'%{search}%', *([f'%{search}%'] if 'display_name' in cols else []), (page - 1) * 50]).fetchall()
         return [dict(zip(names, row)) for row in rows]
 
-    def dashboard(self, naive_zone='UTC'):
+    def dashboard(self, naive_zone='Asia/Tokyo'):
         require_admin()
         targets = {'登録参加者数': 'app.participants', 'ニュース選択件数': 'app.news_selection_events',
                    '意見訂正件数': 'app.news_opinion_records', '対話訂正件数': 'app.correction_evidence',

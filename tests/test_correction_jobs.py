@@ -8,9 +8,20 @@ import correction_jobs as jobs
 import performance_metrics as metrics
 from correction_worker import run_one
 from postgres_storage import PostgresDatabase
+from mock_project import configured_project
 
 
 class CorrectionJobTests(unittest.TestCase):
+    def setUp(self):
+        self.configuration=configured_project(CORRECTION_WORKER_ENABLED='1')
+        self.configuration.__enter__();self.addCleanup(self.configuration.__exit__,None,None,None)
+    def test_disabled_worker_is_rejected_before_claiming_a_job(self):
+        import os
+        from connection_guard import ConnectionProtectionError
+        queue=self.fake_jobs()
+        with patch.dict(os.environ,{'CORRECTION_WORKER_ENABLED':'0'}),self.assertRaisesRegex(ConnectionProtectionError,'service_disabled'):
+            run_one(queue)
+        queue.claim.assert_not_called()
     # COMMIT後にだけ保存結果を返し例外時は成功を返さない関数
     def test_commit_before_return_and_rollback_on_failure(self):
         events = []

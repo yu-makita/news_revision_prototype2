@@ -1,5 +1,7 @@
 # My Avatar 適用・運用手順
 
+React PWA の起動・API・05:00 JST の対象者指定生成は [PWA_OPERATIONS.md](PWA_OPERATIONS.md) を参照してください。以下は既存 Streamlit / CLI の手順です。
+
 対象は `news_revision_prototype2` のみ。以下の本番操作は今回実行していません。
 17人分の実データ、旧環境、prototype1には変更していません。commit・push・Cloudデプロイも未実施です。
 

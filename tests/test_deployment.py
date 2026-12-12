@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from streamlit.testing.v1 import AppTest
+from mock_project import configured_project
 
 import access_control as access
 import participant_auth as auth
@@ -108,14 +109,21 @@ st.session_state["admin_after"] = is_admin()
             self.assertEqual(worker.main(["--max-jobs", "20", "--max-seconds", "1"]), 0)
             run.assert_called_once()
 
-    def test_app_boots_without_credentials_or_external_calls(self):
+    def test_app_boots_with_valid_configuration_without_external_calls(self):
         # The public unauthenticated surface performs no database or model requests.
-        with patch("database.get_spreadsheet", side_effect=AssertionError("unexpected DB request")):
+        with configured_project(), patch("database.get_spreadsheet", side_effect=AssertionError("unexpected DB request")):
             app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
         self.assertFalse(app.exception)
         self.assertEqual([t.label for t in app.text_input], ["参加者ID"])
         self.assertEqual([b.label for b in app.main.button], ["ログイン", "新規登録", "参加者IDをお忘れの場合", "管理者モードへ"])
         self.assertTrue(any("本人確認なし" in t.value for t in app.caption))
+
+    def test_missing_connection_configuration_stops_without_external_calls(self):
+        with configured_project(PGHOST=''),patch('database.get_spreadsheet') as database:
+            app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py'),default_timeout=30).run()
+        self.assertFalse(app.exception);self.assertFalse(app.text_input)
+        self.assertTrue(any('接続保護設定が未完了' in e.value for e in app.error))
+        database.assert_not_called()
 
     def test_gemini_supports_dialogue_analysis_schema(self):
         from llm import gemini_client

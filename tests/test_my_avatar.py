@@ -91,11 +91,12 @@ class SchwartzTests(unittest.TestCase):
     def test_qdc_formula(self):
         p=calculate([source()],'自主性')
         self.assertEqual(p['q'],12.5);self.assertEqual(p['d'],20)
-        self.assertEqual(p['c'],33.33);self.assertEqual(p['learning'],21)
-    def test_uncertainty_can_reduce_learning(self):
+        self.assertEqual(p['c'],4.17);self.assertEqual(p['learning'],12.25)
+    def test_uncertainty_is_separate_from_learning(self):
         row=source();before=calculate([row],'自主性')['learning']
         row['assessments'][0]['uncertainty']=80
-        self.assertLess(calculate([row],'自主性')['learning'],before)
+        self.assertEqual(calculate([row],'自主性')['learning'],before)
+        self.assertEqual(calculate([row],'自主性')['uncertainty'],80)
     def test_diversity_and_specificity(self):
         a=source();b=source('two','家族の休日は皆の予定を確認する')
         b['assessments'][0].update(situation='家庭の休日',reason='家族',priority='皆の予定',exception='休日')
@@ -192,7 +193,7 @@ class EngineTests(unittest.TestCase):
         self.correction();self.s.cs.append(dict(id='r2',conversation_id='c1',text='自分で選びたい',reason='',turn_index=3))
         for kind in ('analysis','rag'):self.s.job('P1',kind,'r2','pending')
         self.e.process_corrections('P1');self.assertEqual(len(self.s.es),2)
-        self.assertEqual(next(p for p in self.s.ps if p['value']=='自主性')['learning'],21)
+        self.assertEqual(next(p for p in self.s.ps if p['value']=='自主性')['learning'],12.25)
     def test_backfill_dry_run_no_calls_or_writes(self):
         self.s.legacy=[source()];report=self.e.backfill('P1')
         self.assertEqual(report['pending'],1);self.assertFalse(self.s.es);self.call.assert_not_called()
@@ -207,9 +208,10 @@ class EngineTests(unittest.TestCase):
         row=dict(dialogue(),id='c1',daily_date='2026-12-09');self.s.convs.append(row)
         self.assertEqual(self.e.generate('P1',day='2026-12-09'),row);self.call.assert_not_called()
     def test_generation_saves_before_returns(self):
-        data=dialogue();self.call.return_value=json.dumps(data)
+        from tests.test_avatar_news_story import news_fixture
+        data=news_fixture(dict(mode='daily',news_ids=['n1'],memory_ids=['m1']));self.call.return_value=json.dumps(data)
         with patch.object(self.e,'persona',return_value=dict(version='v1',retrieved_memories=[dict(id='m1')])), \
-             patch.object(self.e,'topic',return_value=(dict(title='話題',category='暮らし'),['n1'])):
+             patch.object(self.e,'topic',return_value=(dict(id='n1',title='図書館',summary='図書館の日曜閉館を18時に延長',category='暮らし'),['n1'])):
             result=self.e.generate('P1')
         self.assertEqual(len(self.s.convs),1);self.assertEqual(result,self.s.convs[0])
         self.assertEqual(self.call.call_count,1)

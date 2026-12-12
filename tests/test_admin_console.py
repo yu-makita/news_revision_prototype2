@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
+from mock_project import configured_project
 
 
 SCRIPT = '''
@@ -83,7 +84,7 @@ with patch("research_data.PostgresDatabase", side_effect=AssertionError("must no
         self.assertEqual(len(app.success), 2)
 
     def test_real_app_routes_to_console_without_participant(self):
-        with patch.dict(os.environ, {"ADMIN_ACCESS_CODE": "0000"}), \
+        with configured_project(), patch.dict(os.environ, {"ADMIN_ACCESS_CODE": "0000"}), \
              patch("pages.admin_page.ResearchReader") as reader:
             reader.return_value.dashboard.return_value = ({}, None)
             app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=30).run()
