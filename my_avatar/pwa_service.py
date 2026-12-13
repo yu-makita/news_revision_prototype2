@@ -10,6 +10,7 @@ from .pwa_repository import PwaRepository
 
 def card(conv,slot=None):
     return dict(id=conv['id'],title=conv['conversation_title'],mode=conv['conversation_mode'],
+        daily_date=conv.get('daily_date'),
         summary=conv['topic_summary'],opponent=conv['opponent_profile'],created_at=conv.get('created_at'),
         target_value=conv.get('target_value_type'),slot=slot,study_mode=conv.get('generation_metadata',{}).get('study_mode','normal'),
         preview=[dict(speaker=m['speaker'],text=m['text']) for m in conv['messages'][:2]])
@@ -21,6 +22,34 @@ class PwaService:
         self.repo=repo or PwaRepository()
         self.store=store or AvatarStore(self.repo.db)
         self.engine_factory=engine_factory or (lambda:AvatarEngine(self.store))
+
+    def participant_profile(self,uid):
+        require_owner(uid)
+        from .public_access_api import Profile
+        if self.demo:
+            raw=self.public_access().profiles[uid]
+        else:
+            from database import get_user
+            raw=get_user(uid)
+        if raw is None:raise ValueError('登録情報が見つかりません。')
+        values={k:raw[k] for k in Profile.model_fields if k in raw}
+        for k in ('age',):
+            values[k]=None if values.get(k) in (None,'') else int(values[k])
+        values['big5']={k:None if v in (None,'') else int(v) for k,v in values.get('big5',{}).items()}
+        if values.get('gender') not in ('未選択','男性','女性','その他'):values['gender']='未選択'
+        if not values.get('prefecture'):values['prefecture']='未選択'
+        values['display_name']=values.get('display_name') or uid
+        return dict(user_id=uid,profile=Profile.model_validate(values).model_dump())
+
+    def update_participant_profile(self,uid,profile):
+        require_owner(uid,write=True)
+        if self.demo:
+            self.public_access().profiles[uid]=dict(profile)
+        else:
+            from database import update_user
+            with self.repo.db.transaction():
+                if not update_user(uid,profile):raise ValueError('登録情報が見つかりません。')
+        return self.participant_profile(uid)
 
     def participant_login(self,uid,code,mode):
         if mode=='code':
@@ -44,15 +73,43 @@ class PwaService:
     def today(self,uid,day=None):
         require_owner(uid)
         day=day or day_jst()
-        return dict(day=day,conversations=[card(self.store.conversation(uid,cid),slot) for slot,cid in self.repo.slots(uid,day).items()])
+        progress=self.engagement(uid)
+        return dict(day=day,conversations=[dict(card(self.store.conversation(uid,cid),slot),daily_date=day,engaged=cid in progress) for slot,cid in self.repo.slots(uid,day).items()])
+
+    def engagement(self,uid):
+        """Saved feedback counts as participation, independently of learning completion."""
+        require_owner(uid)
+        result={r['conversation_id'] for r in self.store.corrections(uid) if r.get('active',True)}
+        for w in self.store.workspace_rows(uid):
+            if any(e['state'] in ('draft','confirmed') and e['kind'] in ('correction','affirmation') for e in w.get('feedback',[])):
+                result.add(w['root_id'])
+        return result
+
+    def calendar(self,uid,month):
+        from datetime import date,timedelta
+        require_owner(uid)
+        start=date.fromisoformat(month+'-01')
+        end=(start.replace(day=28)+timedelta(days=4)).replace(day=1)
+        progress=self.engagement(uid);days={}
+        for day,slot,cid in self.repo.month_slots(uid,start,end):
+            conv=self.store.conversation(uid,cid)
+            # The third scheduled slot can internally be 'growth'. It is still
+            # one of today's three; only independently requested growth is excluded.
+            days.setdefault(str(day),[]).append(dict(card(conv,slot),daily_date=str(day),engaged=cid in progress))
+        return dict(month=month,days=[dict(day=d,conversations=rows,completed=sum(c['engaged'] for c in rows),complete=len(rows)==3 and all(c['engaged'] for c in rows)) for d,rows in sorted(days.items())])
 
     def history(self,uid,limit=60):
         require_owner(uid)
         corrections=self.store.corrections(uid)
         workspaces={w['root_id']:w for w in self.store.workspace_rows(uid)}
-        rows=[]
-        for conv in self.store.conversations(uid,limit):
+        rows=[];progress=self.engagement(uid)
+        conversations=self.store.conversations(uid,limit)
+        assignments=self.repo.daily_assignments(uid,[c['id'] for c in conversations])
+        for conv in conversations:
             row=card(conv)
+            row['daily_assigned']=conv['id'] in assignments
+            if row['daily_assigned']:row['daily_date']=str(assignments[conv['id']])
+            row['engaged']=conv['id'] in progress
             own=[r for r in corrections if r['conversation_id']==conv['id']]
             feedback=workspaces.get(conv['id'],{}).get('feedback',[])
             row['correction_count']=len(own)+sum(e['kind']=='correction' and bool(e.get('confirmed_at')) for e in feedback)

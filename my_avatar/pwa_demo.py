@@ -122,6 +122,12 @@ class DemoRepository:
         if not set(modes)<=set(ids) or any(v not in ('normal','onishi') for v in modes.values()):raise ValueError('対話モードを確認してください。')
         self.enabled=set(ids);self.modes={u:modes.get(u,'normal') for u in ids}
     def slots(self,uid,day):require_owner(uid);return dict(self.links.get((uid,day),{}))
+    def month_slots(self,uid,start,end):
+        require_owner(uid)
+        return [(d,s,c) for (u,d),slots in sorted(self.links.items()) if u==uid and str(start)<=d<str(end) for s,c in sorted(slots.items())]
+    def daily_assignments(self,uid,ids):
+        require_owner(uid)
+        return {c:d for (u,d),slots in self.links.items() if u==uid for c in slots.values() if c in ids}
     def link_slot(self,uid,day,slot,cid):
         require_owner(uid,write=True);self.store.conversation(uid,cid)
         self.links.setdefault((uid,day),{}).setdefault(slot,cid)

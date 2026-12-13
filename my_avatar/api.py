@@ -1,4 +1,5 @@
 """Same-origin API for the React PWA. No Supabase or model credentials reach clients."""
+from .public_access_api import Profile as ParticipantProfile
 import hashlib
 import hmac
 import re
@@ -219,6 +220,24 @@ def create_app(service=None,settings=None):
 
     @app.get('/api/today')
     def today(uid=Depends(participant)):return service.today(uid)
+
+    @app.get('/api/history/calendar')
+    def calendar(month:str,uid=Depends(participant)):
+        import re
+        from datetime import date
+        if not re.fullmatch(r'\d{4}-\d{2}',month):raise HTTPException(422,'年月が不正です。')
+        try:date.fromisoformat(month+'-01')
+        except ValueError:raise HTTPException(422,'年月が不正です。') from None
+        if month<'1900-01' or month>'2100-12':raise HTTPException(422,'年月が範囲外です。')
+        return service.calendar(uid,month)
+
+    @app.get('/api/profile')
+    def profile(uid=Depends(participant)):
+        return service.participant_profile(uid)
+
+    @app.put('/api/profile')
+    def save_profile(body:ParticipantProfile,uid=Depends(participant)):
+        return service.update_participant_profile(uid,body.model_dump())
 
     @app.get('/api/history')
     def history(limit:int=60,uid=Depends(participant)):
