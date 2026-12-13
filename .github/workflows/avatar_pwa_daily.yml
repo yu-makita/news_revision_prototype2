@@ -8,7 +8,7 @@ on:
         description: Generate for administrator-selected users (default dry-run)
   # Enable only after manual verification of the new Supabase save destination.
   schedule:
-    - cron: '0 20 * * *' # 05:00 JST, previous UTC day
+    - cron: '17 20 * * *' # 05:17 JST
 permissions:
   contents: read
 concurrency:
