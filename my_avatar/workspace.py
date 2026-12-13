@@ -8,6 +8,7 @@ from performance_metrics import timed
 import copy
 import json
 import re
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -42,6 +43,23 @@ def comparison_prices(text):
     amount=r'([0-9][0-9,]*(?:\.[0-9]+)?)\s*(万|千)?円'
     matches=[*re.findall(amount+r'(?:ほど|くらい|程度|も|だけ)?(?:高|安)',text),*re.findall(r'差額(?:は|が|で|も)?\s*'+amount,text)]
     return {float(n.replace(',',''))*({'万':10000,'千':1000}.get(unit,1)) for n,unit in matches}
+
+
+def validate_revision_opening(messages,openings):
+    """Reject a restarted dialogue, not an ordinary repeated word/short reply.
+
+    Only newly generated suffixes are checked. Saved versions stay untouched.
+    Two consecutive opening turns must match, ignoring cosmetic punctuation.
+    """
+    def key(message):
+        text=unicodedata.normalize('NFKC',message['text']).casefold()
+        return message['speaker'],''.join(c for c in text if not c.isspace() and not unicodedata.category(c).startswith('P'))
+    tail=[key(m) for m in messages]
+    for opening in openings:
+        pair=[key(m) for m in opening[:2]]
+        if len(pair)<2 or len({p[0] for p in pair})<2 or sum(len(p[1]) for p in pair)<24:continue
+        if any(tail[i:i+2]==pair for i in range(len(tail)-1)):
+            raise ValueError('Revision restarted an existing conversation')
 
 
 class WorkspaceRepo:
@@ -232,6 +250,7 @@ class Workspace:
                 active_scene=continuation_scene(current.get('scene') or conv.get('generation_metadata',{}).get('scene'),effective)
                 fixed_prices=comparison_prices('。'.join(m['text'] for m in effective))
                 def validate(value):
+                    if kind=='revise':validate_revision_opening(value['messages'],[conv['messages'],current['messages'],effective])
                     if kind=='revise' and [m['text'] for m in value['messages']]==[m['text'] for m in effective[start:]]:raise ValueError('Revision repeated the old suffix verbatim')
                     validate_scene_grounding(value['messages'],active_scene,continuation=True)
                     for m in value['messages']:
@@ -246,8 +265,11 @@ class Workspace:
                 from .tacit import tacit_repo
                 company=is_onishi(conv)
                 if company:persona['confirmed_work_knowledge']=[dict(content=r['content'],claim_type=r['claim_type']) for r in tacit_repo(self.store).list(uid,status='confirmed',limit=20)]
-                generated=engine.structured((ONISHI_RULES if company else CONVERSATION_RULES)+'\n今回は品質規則を引き継ぐ後続生成。scene.introduce_example_explicitlyがtrueなら、既存会話の対象が曖昧だったため、新しい発言で『例えば〜』と明示してexample_situationへ接続する。元からその出来事があったことにしない。6発言という構造指定は会話ブロック全体についてのもの。出力は後続の指定count件だけであり、prefixや既存発言を再出力しない。確定したprefixの原文を変更しない。start_indexから交互、turn_indexはサーバーが付与する。immutable_price_differencesは既出の料金差。別の候補や明示的な仮定でない限り、この金額を別の差額に置き換えない。元記事の事実境界と場面を維持し、新しい重要な条件・判断で展開する。previous_conversationには置換前の末尾も含む。更新では保存した訂正文へ直接反応して後続を組み直し、旧末尾の応答をそのまま再掲しない。既出の金額・時刻・条件を勝手に変えない。ただし既存AI発言を本人の確定根拠にはしない。',
-                    dict(prefix=effective[:start],immutable_price_differences=sorted(fixed_prices),previous_conversation=effective,previous_conversation_is_generated_not_personal_evidence=True,saved_drafts_are_context_only_not_learning_evidence=True,count=count,start_index=start,topic=topic,scene=active_scene,persona=persona,memory_ids=memory_ids),schema,validate,thinking_level='minimal',max_completion_tokens=3072 if count<=6 else 6000)
+                context=dict(prefix=effective[:start],immutable_price_differences=sorted(fixed_prices),previous_conversation_is_generated_not_personal_evidence=True,saved_drafts_are_context_only_not_learning_evidence=True,count=count,start_index=start,topic=topic,scene=active_scene,persona=persona,memory_ids=memory_ids)
+                if kind=='revise':context['previous_suffix']=effective[start:]
+                else:context['previous_conversation']=effective
+                generated=engine.structured((ONISHI_RULES if company else CONVERSATION_RULES)+'\n今回は品質規則を引き継ぐ後続生成。scene.introduce_example_explicitlyがtrueなら、既存会話の対象が曖昧だったため、新しい発言で『例えば〜』と明示してexample_situationへ接続する。元からその出来事があったことにしない。6発言という構造指定は初期会話についてのもの。今回は会話全文ではなく、後続の指定count件だけを出力し、prefixや会話の冒頭を再出力しない。prefixはそのままサーバーが残す確定部分。prefix末尾の訂正文へ相手が直接反応するところから始め、会話を最初からやり直さない。確定したprefixの原文を変更しない。start_indexから交互、turn_indexはサーバーが付与する。immutable_price_differencesは既出の料金差。別の候補や明示的な仮定でない限り、この金額を別の差額に置き換えない。元記事の事実境界と場面を維持し、新しい重要な条件・判断で展開する。更新のprevious_suffixは置換前の後続だけを含み、保存・再掲する出力ではない。追加のprevious_conversationは文脈用。更新では旧末尾の応答をそのまま再掲しない。既出の金額・時刻・条件を勝手に変えない。ただし既存AI発言を本人の確定根拠にはしない。'+f'\n今回の生成範囲はstart_index={start}からの{count}発言のみです。',
+                    context,schema,validate,thinking_level='minimal',max_completion_tokens=3072 if count<=6 else 6000)
                 if content_revision()!=revision_at_start:raise WorkspaceConflict('生成中に訂正・評価が更新されました。読み直してから再試行してください。')
                 vid=str(uuid.uuid4())
                 tail=[dict(m,id=f'{vid}:{i}',turn_index=i) for i,m in enumerate(generated['messages'],start)]

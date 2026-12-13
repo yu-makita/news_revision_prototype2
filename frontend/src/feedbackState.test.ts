@@ -1,8 +1,22 @@
 import {it,expect} from 'vitest';
 import {optimisticFeedback,applyFeedbackPatch,rollbackFeedback,mergeWorkspaceView} from './feedbackState';
 import type {Conversation,Feedback} from './api';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {createElement} from 'react';
+import ChatThread from './ChatThread';
 const f=(id:string,message_id='m'):Feedback=>({id,message_id,kind:'affirmation',text:'本人の言葉',reason:'',state:'draft',analysis_status:'not_confirmed',rag_status:'not_confirmed',client_status:'saving'});
 const c={id:'root',version_id:'v',feedback:[],feedback_history:[]} as unknown as Conversation;
+it('replaces extended messages with the selected revision instead of appending versions into one chat',()=>{
+ const messages=Array.from({length:6},(_,i)=>({id:`root:${i}`,turn_index:i,speaker:i%2?'avatar' as const:'opponent' as const,text:`最初の発言${i}`,referenced_memory_ids:[]}));
+ const root={...c,messages,opponent:{name:'相手',role:'同僚',stance:'別の考え'},corrections:[],versions:[{id:'v',parent:null,kind:'original',created_at:'2026-12-12'}]} as Conversation;
+ const added=Array.from({length:6},(_,i)=>({...messages[i],id:`extended:${i+6}`,turn_index:i+6,text:`続きの発言${i+6}`}));
+ const extended=mergeWorkspaceView(root,{version_id:'extended',messages:[...messages,...added],versions:[...root.versions!,{id:'extended',parent:'v',kind:'extend',created_at:'2026-12-12'}]});
+ const tail=Array.from({length:10},(_,i)=>({...messages[i%6],id:`revised:${i+2}`,turn_index:i+2,text:`更新後の発言${i+2}`}));
+ const revised=mergeWorkspaceView(extended,{version_id:'revised',messages:[...messages.slice(0,2),...tail],versions:[...extended.versions!,{id:'revised',parent:'extended',kind:'revise',created_at:'2026-12-12'}]});
+ expect(revised.messages).toHaveLength(12);expect(revised.messages.slice(0,2)).toEqual(messages.slice(0,2));expect(revised.versions).toHaveLength(3);expect(extended.messages).toHaveLength(12);expect(root.messages).toHaveLength(6);
+ const html=renderToStaticMarkup(createElement(ChatThread,{conversation:revised,onEdit:()=>{}}));
+ expect(html.match(/class="bubble"/g)).toHaveLength(12);expect(html).not.toContain('続きの発言');expect(html).not.toContain('最初の発言2');
+});
 it('optimistic response is immediate without asserting learning completion',()=>{const value=optimisticFeedback(c,f('a'));expect(value.feedback?.[0].client_status).toBe('saving');expect(value.feedback?.[0].state).toBe('draft');expect(value.learning_result).toBeUndefined();expect(c.feedback).toEqual([])});
 it('correction displays its exact draft and reason, without changing the original message or learning',()=>{const original={...c,messages:[{id:'m',text:'AIの元の予測'}]} as Conversation;const event={...f('correction'),kind:'correction' as const,text:'本人の訂正文',reason:'役割を分けたい'};const value=optimisticFeedback(original,event);expect(value.messages).toBe(original.messages);expect(value.feedback?.[0]).toEqual(event);expect(value.learning_result).toBeUndefined();expect(rollbackFeedback(value,original,event).feedback).toEqual([])});
 it('server patch clears saving and deduplicates a previously saved response',()=>{const value=optimisticFeedback(c,f('a'));const next=applyFeedbackPatch(value,{feedback_patch:true,version_id:'v',event:{...f('saved'),client_status:undefined},superseded_ids:[]},'a');expect(next.feedback).toHaveLength(1);expect(next.feedback?.[0].id).toBe('saved');expect(next.feedback?.[0].client_status).toBeUndefined();expect(next.feedback_history).toHaveLength(1)});

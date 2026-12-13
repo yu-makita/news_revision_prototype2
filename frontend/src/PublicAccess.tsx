@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {api,type Config} from './api';
 
-type Options={genders:string[];occupations:(string|null)[];prefectures:string[];interests:string[];speech_styles:{id:string;label:string;example:string}[]};
+export type Options={genders:string[];occupations:(string|null)[];prefectures:string[];interests:string[];speech_styles:{id:string;label:string;example:string}[]};
 const traits=[['extraversion','外向性'],['agreeableness','協調性'],['conscientiousness','勤勉性'],['emotionality','情動性'],['creativity','創造性']] as const;
-type Profile={display_name:string;age:number|null;affiliation:string;position:string;gender:string;occupation:string|null;prefecture:string;interests:string[];big5:Record<string,number|null>;speech_style_id:string};
-const initial=():Profile=>({display_name:'',age:null,affiliation:'',position:'',gender:'未選択',occupation:'未選択',prefecture:'未選択',interests:[],big5:Object.fromEntries(traits.map(([k])=>[k,50])),speech_style_id:'neutral'});
+export type RegistrationProfile={display_name:string;age:number|null;affiliation:string;position:string;gender:string;occupation:string|null;prefecture:string;interests:string[];big5:Record<string,number|null>;speech_style_id:string};
+const initial=():RegistrationProfile=>({display_name:'',age:null,affiliation:'',position:'',gender:'未選択',occupation:'未選択',prefecture:'未選択',interests:[],big5:Object.fromEntries(traits.map(([k])=>[k,50])),speech_style_id:'neutral'});
 const message=(e:unknown)=>e instanceof Error?e.message:'通信に失敗しました。時間をおいて再試行してください。';
 
 function Registration({config,onBack,onStart}:{config:Config;onBack:()=>void;onStart:(uid:string,code?:string)=>Promise<void>}){
@@ -12,7 +12,7 @@ function Registration({config,onBack,onStart}:{config:Config;onBack:()=>void;onS
  const [code,setCode]=useState(''),[confirmation,setConfirmation]=useState(''),[error,setError]=useState(''),[pending,setPending]=useState(false),[registered,setRegistered]=useState<string|null>(null);
  const request=useRef<{signature:string;id:string}|null>(null),sending=useRef(false);
  useEffect(()=>{const c=new AbortController();api<Options>('/registration-options','GET',undefined,c.signal).then(setOptions).catch(e=>{if(!c.signal.aborted)setError(message(e))});return()=>c.abort()},[]);
- function change(p:Partial<Profile>){setProfile(old=>({...old,...p}))}
+ function change(p:Partial<RegistrationProfile>){setProfile(old=>({...old,...p}))}
  async function submit(e:FormEvent){e.preventDefault();if(sending.current)return;if(config.login_mode==='code'&&code!==confirmation){setError('ログインコードが一致しません。');return}
   sending.current=true;setPending(true);setError('');const data={...profile,display_name:profile.display_name.trim(),occupation:occupation==='その他'?custom:occupation==='__none'?null:occupation};
   const signature=JSON.stringify([data,code]);if(request.current?.signature!==signature)request.current={signature,id:crypto.randomUUID()};

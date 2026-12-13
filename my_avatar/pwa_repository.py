@@ -85,6 +85,16 @@ class PwaRepository:
             rows=conn.execute('SELECT slot,conversation_id::text FROM app.avatar_daily_slots WHERE user_id=%s AND target_day=%s ORDER BY slot',(uid,day)).fetchall()
         return dict(rows)
 
+    def month_slots(self,uid,start,end):
+        require_owner(uid)
+        with self.db.connection() as conn:
+            return conn.execute('SELECT target_day,slot,conversation_id::text FROM app.avatar_daily_slots WHERE user_id=%s AND target_day>=%s AND target_day<%s ORDER BY target_day,slot',(uid,start,end)).fetchall()
+
+    def daily_assignments(self,uid,ids):
+        require_owner(uid)
+        with self.db.connection() as conn:
+            return dict(conn.execute('SELECT conversation_id::text,target_day FROM app.avatar_daily_slots WHERE user_id=%s AND conversation_id=ANY(%s::uuid[])',(uid,ids)).fetchall())
+
     def link_slot(self,uid,day,slot,cid):
         require_owner(uid,write=True)
         with self.db.transaction() as conn:
