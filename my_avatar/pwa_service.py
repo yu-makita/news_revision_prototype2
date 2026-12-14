@@ -85,24 +85,43 @@ class PwaService:
                 result.add(w['root_id'])
         return result
 
+    def history_score_changes(self,uid):
+        """Only actual saved score changes, linked to this conversation's feedback."""
+        from .learning_results import numeric
+        sources={}
+        for r in self.store.corrections(uid):
+            if r.get('active',True):sources['avatar:'+r['id']]=r['conversation_id']
+        for w in self.store.workspace_rows(uid):
+            for e in w.get('feedback',[]):
+                if e['state']=='confirmed':sources[e['source_id']]=w['root_id']
+        result={}
+        if not sources:return result
+        for r in self.store.learning_history(uid):
+            cid=sources.get(r['source_id'])
+            if not cid or r.get('active') is False:continue
+            before=numeric(r.get('before'),'score');after=numeric(r.get('after'),'score')
+            if before is None or after is None or before==after:continue
+            result.setdefault(cid,[]).append(dict(value=r['value'],before=before,after=after,source_id=r['source_id']))
+        return result
+
     def calendar(self,uid,month):
         from datetime import date,timedelta
         require_owner(uid)
         start=date.fromisoformat(month+'-01')
         end=(start.replace(day=28)+timedelta(days=4)).replace(day=1)
-        progress=self.engagement(uid);days={}
+        progress=self.engagement(uid);days={};changes=self.history_score_changes(uid)
         for day,slot,cid in self.repo.month_slots(uid,start,end):
             conv=self.store.conversation(uid,cid)
             # The third scheduled slot can internally be 'growth'. It is still
             # one of today's three; only independently requested growth is excluded.
-            days.setdefault(str(day),[]).append(dict(card(conv,slot),daily_date=str(day),engaged=cid in progress))
+            days.setdefault(str(day),[]).append(dict(card(conv,slot),daily_date=str(day),engaged=cid in progress,score_changes=changes.get(cid,[])))
         return dict(month=month,days=[dict(day=d,conversations=rows,completed=sum(c['engaged'] for c in rows),complete=len(rows)==3 and all(c['engaged'] for c in rows)) for d,rows in sorted(days.items())])
 
     def history(self,uid,limit=60):
         require_owner(uid)
         corrections=self.store.corrections(uid)
         workspaces={w['root_id']:w for w in self.store.workspace_rows(uid)}
-        rows=[];progress=self.engagement(uid)
+        rows=[];progress=self.engagement(uid);changes=self.history_score_changes(uid)
         conversations=self.store.conversations(uid,limit)
         assignments=self.repo.daily_assignments(uid,[c['id'] for c in conversations])
         for conv in conversations:
@@ -110,6 +129,7 @@ class PwaService:
             row['daily_assigned']=conv['id'] in assignments
             if row['daily_assigned']:row['daily_date']=str(assignments[conv['id']])
             row['engaged']=conv['id'] in progress
+            row['score_changes']=changes.get(conv['id'],[])
             own=[r for r in corrections if r['conversation_id']==conv['id']]
             feedback=workspaces.get(conv['id'],{}).get('feedback',[])
             row['correction_count']=len(own)+sum(e['kind']=='correction' and bool(e.get('confirmed_at')) for e in feedback)
