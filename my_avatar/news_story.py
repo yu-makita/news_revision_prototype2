@@ -15,7 +15,7 @@ storyには具体的な場所・物・出来事・相手との関係・問題・
 記事の事実と仮定を分ける。記事にない価格・期限・制度・効果・人物の経験や予定を記事の事実にしない。追加事情は「もし」「仮に」「例えば」などで仮定と分かるようにする。basis=hypotheticalなら、最初の2発言までに仮想の話だと明示し、hypothetical_assumptionsに仮定だけを記録する。basis=articleでも仮定の制約を足すなら明示する。実際の危険や誤情報を相手の独立性の代わりに作らない。
 記事を直接話す場合も感想や紹介だけで終えず、誰に何が影響し、何を選ぶか、どんな条件なら判断が変わるかを具体化する。相手は独自の希望や事情を持ち、本人に即座に同意する進行役にしない。ただし合理的な合意や譲歩も許容し、対立を強制しない。
 仮の場面では本人の実体験・職業・家族関係を捏造しない。personaはその状況での本人の返答・判断・口調の推定に使う。根拠が薄い判断は確定した本人の主張にしない。
-news_idsをtopic_source_idsへ正しく引き継ぐ。memory_idsは発言のreferenced_memory_idsだけに使う。perspectiveは今回の具体的な争点、conflictは判断を必要にする事情。6発言、通常5〜60文字・最大120文字、本人3発言は維持する。
+news_idsをtopic_source_idsへ正しく引き継ぐ。referenced_memory_idsにはmemory_idsの値だけを完全一致で使う。persona中のsource_idやorigin_idは記憶の参照IDではない。memory_idsが空なら全発言のreferenced_memory_idsを[]にする。perspectiveは今回の具体的な争点、conflictは判断を必要にする事情。6発言、通常5〜60文字・最大120文字、本人3発言は維持する。
 '''
 
 def scene_from(data,topic):

@@ -15,7 +15,7 @@ export type BatchValue={value:string;before:Profile|null;after:Profile|null;scor
 export type BatchResult={batch_id:string;counts:{total:number;corrections:number;affirmations:number;analysis_completed:number;analysis_failed:number};analysis_state:string;rag_state:string;compared_events:number;update_state:string;values:BatchValue[];learned_points:string[]};
 export type Conversation=Card&{messages:Message[];corrections:Correction[];version_id?:string;active_version?:string;versions?:{id:string;parent:string|null;kind:string;created_at:string}[];feedback?:Feedback[];feedback_history?:Feedback[];latest_batch?:string;learning_result?:BatchResult|null;revision_uses?:Record<string,RevisionUse>;compact_view?:boolean;study_mode?:string;knowledge?:Knowledge[]};
 export type User={user_id:string;display_name:string;enabled:boolean;dialogue_mode?:'normal'|'onishi'};
-export type Job={id:string;user_id:string;day:string;kind:string;status:'pending'|'running'|'done'|'failed';result:{conversation_ids?:string[];error_code?:string}|null;attempts:number};
+export type Job={id:string;user_id:string;day:string;kind:string;status:'pending'|'running'|'done'|'failed';result:{conversation_ids?:string[];error_code?:string;failed_slot?:number;mode?:string}|null;attempts:number};
 let csrfToken='';
 export function setCsrf(token:string){csrfToken=token}
 export class ApiError extends Error{constructor(public status:number,message:string){super(message)}}

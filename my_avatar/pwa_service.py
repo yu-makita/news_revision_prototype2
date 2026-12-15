@@ -218,8 +218,13 @@ class PwaService:
                     return self.repo.request(job['id'])
                 result=self.generate_three(job['user_id'],job['day'],job['kind'],job['id'],job.get('dialogue_mode','normal'))
                 self.repo.finish(job,dict(conversation_ids=[c['id'] for c in result]),True)
-            except Exception:
-                self.repo.finish(job,{'error_code':'generation_failed'},False)
+            except Exception as exc:
+                from failure_diagnostics import failure_code,log_failure
+                result=dict(error_code=failure_code(exc))
+                if getattr(exc,'slot',None) in (0,1,2):result['failed_slot']=exc.slot+1
+                if getattr(exc,'mode',None) in ('daily','extra','growth','onishi'):result['mode']=exc.mode
+                log_failure(result['error_code'],stage='generation',slot=result.get('failed_slot'),mode=result.get('mode'))
+                self.repo.finish(job,result,False)
             return self.repo.request(job['id'])
 
     def generate_three(self,uid,day,kind='daily',request_id=None,dialogue_mode=None):
@@ -237,11 +242,15 @@ class PwaService:
                 else:
                     key=f'daily:{day}:{slot}' if kind=='daily' else f'manual:{request_id}:{slot}'
                     mode=('daily' if slot==0 else 'extra' if slot==1 else 'growth') if kind=='daily' else ('extra' if slot<2 else 'growth')
-                    if dialogue_mode=='onishi':
-                        from .onishi import generate
-                        conv=generate(engine,uid,slot,day,'daily' if kind=='daily' and slot==0 else 'extra',key)
-                    else:conv=engine.generate(uid,mode,day=day,short_form=True,generation_key=key)
-                    if kind=='daily':self.repo.link_slot(uid,day,slot,conv['id'])
+                    try:
+                        if dialogue_mode=='onishi':
+                            from .onishi import generate
+                            conv=generate(engine,uid,slot,day,'daily' if kind=='daily' and slot==0 else 'extra',key)
+                        else:conv=engine.generate(uid,mode,day=day,short_form=True,generation_key=key)
+                        if kind=='daily':self.repo.link_slot(uid,day,slot,conv['id'])
+                    except Exception as exc:
+                        from failure_diagnostics import ProcessingFailure,failure_code
+                        raise ProcessingFailure(failure_code(exc),slot=slot,mode='onishi' if dialogue_mode=='onishi' else mode) from None
                 result.append(conv)
             return result
 

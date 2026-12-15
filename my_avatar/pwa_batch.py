@@ -22,13 +22,21 @@ def run_selected(service,day,apply=False):
         try:
             job=service.enqueue(uid,day,'daily',rid,'scheduled')
             if job['status']!='done':job=service.run_request(rid)
-            results.append(dict(subject=fingerprint(uid)[:12],status=job['status'] if job else 'busy'))
-        except Exception:
-            results.append(dict(subject=fingerprint(uid)[:12],status='failed'))
+            row=dict(subject=fingerprint(uid)[:12],status=job['status'] if job else 'busy')
+            if job and job['status']=='failed':
+                from failure_diagnostics import CODES
+                detail=job.get('result') or {}
+                row['error_code']=detail.get('error_code') if detail.get('error_code') in CODES else 'generation_failed'
+                if detail.get('failed_slot') in (1,2,3):row['failed_slot']=detail['failed_slot']
+            results.append(row)
+        except Exception as exc:
+            from failure_diagnostics import failure_code,log_failure
+            code=failure_code(exc);log_failure(code,stage='batch')
+            results.append(dict(subject=fingerprint(uid)[:12],status='failed',error_code=code))
     return results
 
 
-def main(argv=None):
+def _main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command',choices=['daily','worker'])
     parser.add_argument('--day',default=day_jst())
@@ -47,7 +55,9 @@ def main(argv=None):
         if service.repo.targets() and args.apply and args.fetch_news:
             from daily_news_batch import run_daily_news_batch
             result=run_daily_news_batch(args.day)
-            if result.get('failed_count'):raise RuntimeError('共通ニュースの取得に失敗しました。')
+            if result.get('failed_count') or result.get('status')=='error':
+                from failure_diagnostics import ProcessingFailure
+                raise ProcessingFailure('news_fetch_failed')
         result=run_selected(service,args.day,args.apply)
     else:
         if not args.apply:result={'dry_run':True}
@@ -71,6 +81,14 @@ def main(argv=None):
     return 1 if isinstance(result,list) and any(r.get('status') in ('failed','busy') for r in result) else 0
 
 
+def main(argv=None):
+    try:return _main(argv)
+    except Exception as exc:
+        from failure_diagnostics import failure_code,log_failure
+        code=failure_code(exc);log_failure(code,stage='batch')
+        print(json.dumps(dict(status='failed',error_code=code)))
+        return 1
+
+
 if __name__=='__main__':
-    try:raise SystemExit(main())
-    except Exception:raise SystemExit('PWA batch failed. Check protected server configuration; no credentials are logged.') from None
+    raise SystemExit(main())

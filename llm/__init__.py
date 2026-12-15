@@ -32,6 +32,7 @@ def call_llm(*args, thinking_level=None, **kwargs):
         kwargs["thinking_level"] = thinking_level
     try:
         return _provider_call(*args, **kwargs)
-    except Exception:
+    except Exception as exc:
+        from failure_diagnostics import ProcessingFailure,failure_code
         # SDK errors may contain request URLs, credentials or prompt fragments.
-        raise RuntimeError("AIサービスの処理に失敗しました。時間をおいて再試行してください。") from None
+        raise ProcessingFailure(failure_code(exc),"AIサービスの処理に失敗しました。時間をおいて再試行してください。") from None

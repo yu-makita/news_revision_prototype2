@@ -36,6 +36,26 @@ def analysis_transport_schema(schema):
         if isinstance(value,list):return [compact(v) for v in value]
         return value
     return compact(schema)
+
+
+def generation_transport_schema(schema,payload):
+    """Constrain reference IDs before decoding; local validation remains mandatory."""
+    result=analysis_transport_schema(schema)
+    properties=result.get('properties',{})
+    if 'messages' not in properties:return result
+    result=copy.deepcopy(result);properties=result['properties']
+    refs=properties['messages']['items']['properties'].get('referenced_memory_ids')
+    memory_ids=payload.get('memory_ids',[])
+    if refs is not None and memory_ids:
+        properties['messages']['items']['properties']['referenced_memory_ids']=dict(refs,items=dict(type='string',enum=list(dict.fromkeys(memory_ids))))
+    if 'topic_source_ids' in properties and payload.get('news_ids'):
+        properties['topic_source_ids']=dict(properties['topic_source_ids'],items=dict(type='string',enum=list(dict.fromkeys(payload['news_ids']))))
+    if 'conversation_mode' in properties and payload.get('mode') in ('daily','extra','growth'):
+        properties['conversation_mode']['enum']=[payload['mode']]
+    if 'target_value_type' in properties and 'target' in payload:
+        target=payload['target']
+        properties['target_value_type']=dict(type='null') if target is None else dict(type='string',enum=[target])
+    return result
 DIALOGUE = obj(dict(conversation_title=TEXT, conversation_mode=dict(type='string', enum=['daily','growth','extra']),
     topic_summary=TEXT, topic_source_ids=STRINGS,
     opponent_profile=obj(dict(name=TEXT, role=TEXT, stance=TEXT)),
@@ -118,20 +138,26 @@ class AvatarEngine:
             else:prompt=original_prompt
             try:
                 with Span('avatar.structured'):
-                    options=dict(json_mode=True,json_schema=analysis_transport_schema(schema),max_completion_tokens=max_completion_tokens)
+                    options=dict(json_mode=True,json_schema=generation_transport_schema(schema,payload),max_completion_tokens=max_completion_tokens)
                     if temperature is not None:options['temperature']=temperature
                     if thinking_level is not None:options['thinking_level']=thinking_level
                     data = json.loads(call(prompt, **options))
-                local_validation=True
-                check_schema(data, schema)
-                if validate:
-                    validate(data)
+                    local_validation=True
+                    check_schema(data, schema)
+                    if validate:
+                        validate(data)
                 return data
             except Exception as exc:
+                from failure_diagnostics import ProcessingFailure,failure_code
+                code=failure_code(exc)
                 hints={'Revision restarted an existing conversation':'prefixはサーバーが既に保持している。冒頭やprefixを再出力せず、prefix末尾の訂正文への相手の直接の返答から指定count件だけを生成する。','Unsupported manufacturing setpoint':'本人の確認済み根拠にない設定数値・変更率・閾値を出さず、確認する観察点と比較条件を具体化する。','Manufacturing scene must be hypothetical':'冒頭の相手発言を仮に・もし・例えばで始め、会社の実事例と断定しない。','Hypothetical news scene must be labelled':'basis=hypotheticalの場合、最初の相手発言を「例えば」「もし」「仮に」で始め、作った場面と記事の事実を分ける。','Invalid story anchors':'concrete_termsは短い対象物の語を2〜6個。記事かstoryの状況にもそのまま含まれる語を使い、本人の実際の発言にも出す。','New scene example was not labelled hypothetical':'新しい具体例は、例えば・仮に等を付けて導入する。元からその場面だったことにしない。','Opening lacks the concrete activity or object':'冒頭から場面の具体的な対象物・作業を話す。共同作業や役割の一般論に置き換えない。', 'Scene became an abstract discussion':'具体的な対象物を会話の複数発言で扱い、その場の作業を進める。', 'Avatar never acts on the concrete scene':'本人の発言でも具体的な対象物について何をするかを示す。', 'Two-person task assigned to one person':'この机は必ず二人で運ぶ。本人が一人で全部運ぶ展開にしない。', 'Revision repeated the old suffix verbatim':'旧末尾を丸ごと再掲している。保存した訂正文への相手の反応から新しい後続を生成する。'}
                 hint=hints.get(str(exc),'指定されたJSON構造と入力条件を確認し直して新しく生成する。') if local_validation else '出力を取得できなかったため、指定されたJSON構造で再生成する。'
-                if attempt == 2:
-                    raise RuntimeError('AI処理に失敗しました。保存済みデータを保持しています。再試行できます。') from None
+                if code=='memory_reference_invalid':hint='referenced_memory_idsは入力memory_idsの値だけを完全一致で使う。source_idやorigin_idを使わず、参照しない発言は[]にする。'
+                elif code=='news_reference_invalid':hint='topic_source_idsは入力news_idsを完全一致で引き継ぐ。新しいIDを作らない。'
+                elif code=='news_ranking_incomplete':hint='candidatesの全news_idをそれぞれ正確に1回ずつscoresへ含める。候補を省略したり同じIDを重複させない。'
+                elif code=='model_output_length' and 'messages' in schema['properties']:hint='各発言のtextは1〜120文字以内にし、JSON Schemaの文字列長の制約を守る。'
+                if attempt == 2 or code in ('model_auth_failed','model_not_found','model_request_invalid'):
+                    raise ProcessingFailure(code,'AI処理に失敗しました。保存済みデータを保持しています。再試行できます。') from None
                 time.sleep(.2 * 2 ** attempt)
 
     def analyze(self, source):
@@ -358,7 +384,10 @@ class AvatarEngine:
                      confirmed_context=snapshot.get('confirmed_originals',[])[-15:],
                      confirmed_individual_values=snapshot.get('confirmed_individual_values',[]),
                      recent=[dict(title=h['conversation_title'], sources=h['topic_source_ids']) for h in history[:10]]),
-                obj(dict(scores=dict(type='array',items=score_item))), validate)
+                obj(dict(scores=dict(type='array',items=score_item))), validate,
+                # 45 scores plus Gemini's existing reasoning can exceed 6000.
+                # This reserves output room; it does not request longer answers.
+                max_completion_tokens=10000 if len(candidates)>20 else 6000)
         recent_ids = [i for h in history[:5] for i in h['topic_source_ids']]
         categories = [h.get('generation_metadata',{}).get('category') for h in history[:5]]
         immediately_previous=set(history[0]['topic_source_ids']) if history else set()
