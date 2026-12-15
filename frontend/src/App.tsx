@@ -1,3 +1,4 @@
+import {SERVICE_NAME} from './brand';
 import './activity.css';
 import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
 import {api,ApiError,setCsrf,VALUES,jstDate,displayDate,type Card,type Config,type Session,type Conversation,type Profile,type User,type Job} from './api';
@@ -134,9 +135,9 @@ function App(){
   const waiting=Boolean(job&&!['done','failed'].includes(job.status));
   const navPages:Page[]=session?.user_id?['talk','news','values','history',...(session.admin?['admin' as Page]:[])]:['admin'];
 
-  if(boot)return <main className="auth"><div className="brand-mark">a</div><h1>My Avatar</h1><p>読み込み中…</p></main>;
+  if(boot)return <main className="auth"><div className="brand-mark">S</div><h1>{SERVICE_NAME}</h1><p>読み込み中…</p></main>;
   return <div className={`app${page==='talk'&&cid?' conversation-view':''}`}>
-    <header className="header"><div className="brand-home">{session?.user_id?<button className="avatar-profile" aria-label="ユーザー情報を変更" onClick={()=>navigate('profile')}><img src="/icon.svg" alt=""/></button>:<img className="brand-icon" src="/icon.svg" alt=""/>}<a className="wordmark" href="#" onClick={e=>{e.preventDefault();if(session)navigate(session.user_id?'talk':'admin')}}><span>My Avatar</span></a></div><div className="header-actions">{install&&<button className="quiet" onClick={()=>void install.prompt()}>インストール</button>}{session?<button className="quiet" onClick={()=>void logout()}>ログアウト</button>:<span>あなたの分身AI</span>}</div></header>
+    <header className="header"><div className="brand-home">{session?.user_id?<button className="avatar-profile" aria-label="ユーザー情報を変更" onClick={()=>navigate('profile')}><img src="/icon.svg" alt=""/></button>:<img className="brand-icon" src="/icon.svg" alt=""/>}<a className="wordmark" href="#" onClick={e=>{e.preventDefault();if(session)navigate(session.user_id?'talk':'admin')}}><span>{SERVICE_NAME}</span></a></div><div className="header-actions">{install&&<button className="quiet" onClick={()=>void install.prompt()}>インストール</button>}{session?<button className="quiet" onClick={()=>void logout()}>ログアウト</button>:<span>あなたの分身AI</span>}</div></header>
     <main>
       {config?.demo&&<div className="demo-banner">ローカルデモ · 合成データのみを使用しています</div>}
       {!online&&<div className="alert" role="status">オフラインです。再接続してからデータの読み込み・保存を再試行してください。</div>}

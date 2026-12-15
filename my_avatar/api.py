@@ -130,7 +130,7 @@ def create_app(service=None,settings=None):
             configure_certificate()
             from .pwa_service import PwaService
             service=PwaService()
-    app=FastAPI(title='My Avatar API',docs_url=None,redoc_url=None,openapi_url=None)
+    app=FastAPI(title='ShovelMe API',docs_url=None,redoc_url=None,openapi_url=None)
     app.state.service=service
 
     @app.middleware('http')

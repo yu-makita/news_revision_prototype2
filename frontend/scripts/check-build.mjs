@@ -19,3 +19,11 @@ await scan(root);
 const manifest=JSON.parse(await fs.readFile(path.join(root,'manifest.webmanifest'),'utf8'));
 if(manifest.display!=='standalone'||manifest.icons.length<2)throw new Error('Invalid PWA manifest');
 console.log('Browser credential-marker and PWA manifest checks passed.');
+
+const html=await fs.readFile(path.join(root,'index.html'),'utf8');
+if(manifest.name!=='ShovelMe'||manifest.short_name!=='ShovelMe'||!manifest.description.includes('しゃべルミー'))throw new Error('Invalid ShovelMe installation branding');
+if(!html.includes('<title>ShovelMe</title>')||!html.includes('name="apple-mobile-web-app-title" content="ShovelMe"'))throw new Error('Invalid ShovelMe browser/home-screen title');
+if(manifest.start_url!=='/'||manifest.scope!=='/'||manifest.icons.some(icon=>!icon.src.startsWith('/')))throw new Error('PWA must remain origin-relative');
+const sw=await fs.readFile(path.join(root,'sw.js'),'utf8');
+if(!sw.includes('NetworkOnly')||!sw.includes('/api/'))throw new Error('API must remain outside offline cache');
+console.log('ShovelMe title, installation name and service worker checks passed.');

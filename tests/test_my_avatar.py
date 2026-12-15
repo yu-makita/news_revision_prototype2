@@ -164,12 +164,18 @@ class EngineTests(unittest.TestCase):
         self.rag=Mock();self.e=AvatarEngine(self.s,llm=self.call,rag_save=self.rag,config=LearningConfig())
     def correction(self):
         conv=dict(dialogue('growth','伝統'),id='c1');self.s.convs.append(conv)
+        result=analysis()
+        target=assessment('伝統');target.update(relevance=0,importance=0,reason='',interpretation='伝統については判断材料不足。')
+        result['assessments'].append(target)
+        result['target_review']=dict(value='伝統',status='insufficient',explanation='自分で選ぶ発言だけでは伝統への態度は不明。')
+        self.call.return_value=json.dumps(result)
         self.s.cs.append(dict(id='r1',conversation_id='c1',text='自分で選びたい',reason='',turn_index=1))
         for kind in ('analysis','rag'):self.s.job('P1',kind,'r1','pending')
     def test_target_value_does_not_constrain_learning(self):
         self.correction();self.e.process_corrections('P1')
         self.assertGreater(next(p for p in self.s.ps if p['value']=='自主性')['score'],50)
         self.assertEqual(next(p for p in self.s.ps if p['value']=='伝統')['learning'],0)
+        self.assertEqual(self.s.es[0]['analysis']['target_review']['status'],'insufficient')
         self.assertEqual(self.s.convs[0]['messages'],dialogue()['messages'])
         self.assertEqual(self.rag.call_args.args[2],'avatar_correction')
         self.assertEqual(self.rag.call_args.args[4]['avatar_correction_id'],'r1')

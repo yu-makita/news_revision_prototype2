@@ -6,7 +6,7 @@ from .domain import day_jst, fingerprint
 
 
 def run(argv=None):
-    parser=argparse.ArgumentParser(description='My Avatar operator commands (default: read-only dry-run)')
+    parser=argparse.ArgumentParser(description='ShovelMe operator commands (default: read-only dry-run)')
     parser.add_argument('command',choices=['daily','backfill','corrections','verify'])
     parser.add_argument('--user',action='append',default=[],help='Repeat for selected participant IDs')
     mode=parser.add_mutually_exclusive_group()
@@ -83,4 +83,4 @@ if __name__=='__main__':
     try:
         raise SystemExit(run())
     except Exception:
-        raise SystemExit('My Avatar operation failed. Check protected configuration/schema; no credentials are logged.') from None
+        raise SystemExit('ShovelMe operation failed. Check protected configuration/schema; no credentials are logged.') from None

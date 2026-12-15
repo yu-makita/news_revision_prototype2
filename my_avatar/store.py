@@ -137,6 +137,13 @@ class AvatarStore:
                              (uid,generation_key)).fetchone()
         return self.conversation(uid,row[0]) if row else None
 
+    def recent_growth_topics(self,uid,value):
+        self.owner(uid)
+        with self.db.connection() as conn:
+            return [r[0] for r in conn.execute("""SELECT payload->>'conversation_title'
+                FROM app.avatar_conversations WHERE user_id=%s AND mode='growth' AND target_value=%s
+                ORDER BY created_at DESC,conversation_id DESC LIMIT 5""",(uid,value)).fetchall()]
+
     def latest_user_growth(self,uid,value):
         self.owner(uid)
         with self.db.connection() as conn:

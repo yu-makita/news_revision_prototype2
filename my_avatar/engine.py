@@ -1,4 +1,5 @@
 """Structured generation, confirmed-evidence learning and retryable outbox processing."""
+from .generation_scope import generation_scope,reuse_persona
 from performance_metrics import timed
 import json
 import os
@@ -29,7 +30,7 @@ DIFF_ANALYSIS=obj(dict(ANALYSIS['properties'],assessments=dict(type='array',maxI
 def analysis_transport_schema(schema):
     # Gemini's constrained decoder rejects the expanded bounded array. Keep shape
     # and enums on the wire; enforce ALL original bounds locally after generation.
-    if schema is not DIFF_ANALYSIS and not {'story','knowledge','extracted_items','matches'} & set(schema.get('properties',{})):return schema
+    if schema is not DIFF_ANALYSIS and not {'story','knowledge','extracted_items','matches','target_review'} & set(schema.get('properties',{})):return schema
     def compact(value):
         if isinstance(value,dict):return {k:compact(v) for k,v in value.items() if k not in ('minimum','maximum','minItems','maxItems')}
         if isinstance(value,list):return [compact(v) for v in value]
@@ -44,7 +45,11 @@ DIALOGUE = obj(dict(conversation_title=TEXT, conversation_mode=dict(type='string
         text=dict(type='string',minLength=1,maxLength=MAX_MESSAGE_CHARS), referenced_memory_ids=STRINGS))),
     generation_metadata=obj(dict(persona_version=TEXT))))
 GROWTH_DIALOGUE=obj(dict(story=obj(dict(setting=TEXT,place=TEXT,relationship=TEXT,problem=TEXT,opponent_goal=TEXT,domain=TEXT,concrete_terms=dict(type='array',minItems=2,maxItems=6,items=TEXT))),perspective=TEXT,conflict=TEXT,**DIALOGUE['properties']))
-STORY_FRAME=obj({k:GROWTH_DIALOGUE['properties'][k] for k in ('story','perspective','conflict','conversation_title')})
+# Keyword anchors were only needed by the retired growth quality gate.
+FREE_GROWTH_DIALOGUE=copy.deepcopy(GROWTH_DIALOGUE)
+FREE_GROWTH_DIALOGUE['properties']['story']['properties'].pop('concrete_terms')
+FREE_GROWTH_DIALOGUE['properties']['story']['required'].remove('concrete_terms')
+STORY_FRAME=obj({k:FREE_GROWTH_DIALOGUE['properties'][k] for k in ('story','perspective','conflict','conversation_title')})
 NEWS_DIALOGUE=obj(dict(GROWTH_DIALOGUE['properties'],basis=dict(type='string',enum=['article','hypothetical']),article_anchors=dict(type='array',minItems=1,maxItems=4,items=TEXT),news_connection=TEXT,hypothetical_assumptions=STRINGS))
 
 
@@ -132,7 +137,13 @@ class AvatarEngine:
     def analyze(self, source):
         if source.get('confirmed') is not True or not source.get('text', '').strip():
             raise ValueError('本人が確定した原文のみ分析できます。')
+        target=(source.get('growth_context') or {}).get('target')
+        from .growth_learning import INSTRUCTION,review_schema,validate_review
+        if target is not None and target not in VALUES:raise ValueError('Unknown growth learning target')
+        schema=DIFF_ANALYSIS if source.get('comparison_context') else ANALYSIS
+        if target:schema=review_schema(schema,target)
         def validate(data):
+            if target:validate_review(data,target)
             if not data['summary'].strip():
                 raise ValueError('Empty learning summary')
             seen = set()
@@ -167,8 +178,8 @@ class AvatarEngine:
             '肯定はcomparison.kind=affirmation、訂正差分なし。承認された本文の判断が根拠であり、点数を機械的に上げない。'
             'report.quoteは本人のtextまたはreasonの正確な抜粋。value_reasonは関連の根拠、delta_supportは差分または承認がどう支持するか、past_consistencyはprior_confirmed_evidenceとの整合性（なければ不明）、alternativesは別解釈、strengthは根拠の強さ。'
             'prior_profilesは過去の推定で確定意見ではない。会話文脈の未承認AI発言から本人の価値観を作らない。口調のみやほぼ同じ訂正では、新しい判断の変化を捏造せず、未確認なら無関係な価値を省略する。'
-            '数値の増減理由や計算式を説明しない。数値の更新は別の決定論的処理が行う。',
-            source, DIFF_ANALYSIS if source.get('comparison_context') else ANALYSIS, validate)
+            '数値の増減理由や計算式を説明しない。数値の更新は別の決定論的処理が行う。'+(INSTRUCTION if target else ''),
+            source, schema, validate)
         return dict(source, assessments=analysis['assessments'], analysis=analysis, version=VERSION)
 
     def backfill(self, uid, dry_run=True):
@@ -214,7 +225,8 @@ class AvatarEngine:
                         evidence = next((e for e in self.store.evidence(uid) if e['source_id'] == 'avatar:' + row['id']), None)
                         if evidence is None:
                             conv = self.store.conversation(uid, row['conversation_id'])
-                            evidence = self.analyze(dict(source_id='avatar:' + row['id'], origin_id='avatar:' + row['id'],
+                            from .growth_learning import learning_context
+                            evidence = self.analyze(dict(**learning_context(conv),source_id='avatar:' + row['id'], origin_id='avatar:' + row['id'],
                                 text=row['text'], reason=row['reason'], context=conv['topic_summary'], confirmed=True))
                             self.store.learn(uid, evidence, self.config, self.metadata())
                         self.store.job(uid, 'analysis', row['id'], 'done', evidence['analysis'])
@@ -233,11 +245,10 @@ class AvatarEngine:
                     counts['failed'] += 1
         return counts
 
-    @timed('avatar.persona')
-    def persona(self, uid, topic):
-        from database import get_user, get_speech_style
+    @reuse_persona
+    def persona_base(self,uid):
+        from database import get_user,get_speech_style
         from speech_style import speech_style_prompt
-        from performance_metrics import Span
         profile = get_user(uid)
         evidence = self.store.evidence(uid)
         # Include raw confirmed corrections immediately, even when analysis/RAG has failed.
@@ -246,6 +257,21 @@ class AvatarEngine:
         feedback=self.store.feedback_sources(uid) if hasattr(self.store,'feedback_sources') else []
         sources = [*evidence, *raw, *feedback, *self.store.legacy_sources(uid)]
         originals = unique_evidence(sources, self.config)
+        raw_originals=[{key:r[key] for key in ('source_id','origin_id','text','reason','context','confirmed') if key in r} for r in originals[-60:]]
+        interpretations=[dict(source_id=r['source_id'],analysis=r['analysis'],confirmation_status='unconfirmed_ai_interpretation')
+                         for r in evidence[-60:] if r.get('analysis')]
+        snapshot = dict(profile=profile, schwartz=[{k:v for k,v in p.items() if k!='calculation'} for p in self.store.profiles(uid)], confirmed_originals=raw_originals,
+                        ai_interpretations=interpretations,
+                        confirmed_individual_values=self.store.confirmed_values(uid),
+                        retrieved_memories=[], rag_status='ready', speech_style=speech_style_prompt(get_speech_style(uid)),
+                        framework='McAdams: traits, adaptations, life narrative; CAPS: situation → judgment; unsupported experience forbidden')
+        return snapshot,sources
+
+    @timed('avatar.persona')
+    @reuse_persona
+    def persona(self,uid,topic):
+        from performance_metrics import Span
+        snapshot,sources=self.persona_base(uid)
         memory = []
         rag_status = 'ready'
         try:
@@ -268,15 +294,8 @@ class AvatarEngine:
                 memory.append(dict(id=mid, text=by_origin[origin]['text'], reason=by_origin[origin].get('reason',''), source_id=origin))
         except Exception:
             rag_status = 'unavailable'  # Original confirmed evidence remains available without embeddings.
-        raw_originals=[{key:r[key] for key in ('source_id','origin_id','text','reason','context','confirmed') if key in r} for r in originals[-60:]]
-        interpretations=[dict(source_id=r['source_id'],analysis=r['analysis'],confirmation_status='unconfirmed_ai_interpretation')
-                         for r in evidence[-60:] if r.get('analysis')]
-        snapshot = dict(profile=profile, schwartz=[{k:v for k,v in p.items() if k!='calculation'} for p in self.store.profiles(uid)], confirmed_originals=raw_originals,
-                        ai_interpretations=interpretations,
-                        confirmed_individual_values=self.store.confirmed_values(uid),
-                        retrieved_memories=memory, rag_status=rag_status, speech_style=speech_style_prompt(get_speech_style(uid)),
-                        framework='McAdams: traits, adaptations, life narrative; CAPS: situation → judgment; unsupported experience forbidden')
-        snapshot['version'] = fingerprint(snapshot)
+        snapshot.update(retrieved_memories=memory,rag_status=rag_status)
+        snapshot['version']=fingerprint(snapshot)
         return snapshot
 
     @timed('avatar.growth_plan')
@@ -297,20 +316,20 @@ class AvatarEngine:
     def generate_free_growth(self,uid,plan,generation_key=None,short_form=False):
         from .free_story import RULES,STORY_RULES,DIALOGUE_RULES,VALUE_MEANINGS,VERSION as growth_version,validate_story,validate_setting,scene_from
         target=plan['value']
+        recent_topics=self.store.recent_growth_topics(uid,target) if hasattr(self.store,'recent_growth_topics') else []
         snapshot=self.persona(uid,target+'：'+VALUE_MEANINGS[target])
         memory_ids=[m['id'] for m in snapshot['retrieved_memories'] if m['id']]
         def validate(data):
             validate_dialogue(data,[],memory_ids,'growth',target)
-            validate_story(data)
         started=time.perf_counter()
         if self.growth_strategy=='staged':
-            frame=self.structured(STORY_RULES,dict(mode='growth',target=target,target_definition=VALUE_MEANINGS[target]),STORY_FRAME,validate_setting,temperature=1.0)
+            frame=self.structured(STORY_RULES,dict(mode='growth',target=target,target_definition=VALUE_MEANINGS[target],recent_topics=recent_topics),STORY_FRAME,None,temperature=1.0)
             scene=scene_from(frame)
             def validate_contained(data):validate(dict(data,**{k:frame[k] for k in ('story','perspective','conflict')}))
             payload=self.structured(DIALOGUE_RULES,dict(mode='growth',target=target,target_definition=VALUE_MEANINGS[target],topic=dict(title=frame['conversation_title'],summary=frame['story']['setting']),scene=scene,story=frame['story'],perspective=frame['perspective'],conflict=frame['conflict'],persona=snapshot,news_ids=[],memory_ids=memory_ids),copy.deepcopy(DIALOGUE),validate_contained,temperature=.7)
             payload.update({k:frame[k] for k in ('story','perspective','conflict')})
         else:
-            payload=self.structured(RULES,dict(mode='growth',target=target,target_definition=VALUE_MEANINGS[target],understanding=plan,persona=snapshot,news_ids=[],memory_ids=memory_ids),GROWTH_DIALOGUE,validate,temperature=1.0,thinking_level='minimal',max_completion_tokens=4096)
+            payload=self.structured(RULES,dict(mode='growth',target=target,target_definition=VALUE_MEANINGS[target],understanding=plan,recent_topics=recent_topics,persona=snapshot,news_ids=[],memory_ids=memory_ids),FREE_GROWTH_DIALOGUE,validate,temperature=1.0,thinking_level='minimal',max_completion_tokens=4096)
         if not payload['topic_summary'].startswith('仮の場面'):payload['topic_summary']='仮の場面：'+payload['topic_summary']
         scene=scene_from(payload)
         payload['generation_metadata']=dict(self.metadata(),persona_version=snapshot['version'],elapsed_seconds=round(time.perf_counter()-started,3),category=payload['story']['domain'],
@@ -348,6 +367,7 @@ class AvatarEngine:
         chosen = candidates[eligible[0]['id']]
         return dict(id=chosen['news_id'], title=chosen['title'], summary=chosen.get('ai_summary') or chosen.get('summary'), category=chosen.get('category')), [str(chosen['news_id'])]
 
+    @generation_scope
     def generate(self, uid, mode='daily', target=None, day=None, *, short_form=False, generation_key=None):
         if mode not in ('daily','growth','extra'):
             raise ValueError('Invalid mode')
@@ -377,7 +397,6 @@ class AvatarEngine:
                     def validate_news(data):
                         validate_dialogue(data,news_ids,memory_ids,mode,target)
                         if set(data['topic_source_ids'])!=set(news_ids):raise ValueError('Missing selected news reference')
-                        validate_news_story(data,topic)
                     payload=self.structured(NEWS_RULES,dict(mode=mode,target=None,topic=topic,news_ids=news_ids,memory_ids=memory_ids,persona=snapshot),NEWS_DIALOGUE,validate_news,thinking_level='minimal',max_completion_tokens=4096)
                     scene=news_scene(payload,topic)
                     if payload['basis']=='hypothetical' and not payload['topic_summary'].startswith('仮の場面'):payload['topic_summary']='仮の場面（記事からの想定）：'+payload['topic_summary']
@@ -396,7 +415,6 @@ class AvatarEngine:
                     # short_form remains a compatible caller flag; every route now shares one policy.
                     def validate_generated(data):
                         validate_dialogue(data,news_ids,memory_ids,mode,target)
-                        validate_scene_grounding(data['messages'],scene)
                         if any(not m['text'].strip() or len(m['text'])>MAX_MESSAGE_CHARS for m in data['messages']):
                             raise ValueError('Messages must be nonblank and concise')
                     recent=[dict(title=c['conversation_title'],

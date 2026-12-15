@@ -274,13 +274,13 @@ def render(uid):
     .st-key-avatar_bottom [data-testid="stColumn"]{min-width:0!important;flex:1!important;}
     @media(max-width:640px){.block-container{padding-left:1rem;padding-right:1rem;}.avatar-bubble{max-width:92%;}}
     </style>''',unsafe_allow_html=True)
-    st.markdown('<div class="avatar-header"><strong>My Avatar</strong><span>あなたの分身AI</span></div>',unsafe_allow_html=True)
+    st.markdown('<div class="avatar-header"><strong>ShovelMe</strong><span>あなたの分身AI</span></div>',unsafe_allow_html=True)
     engine=AvatarEngine()
     page=st.session_state.get('avatar_page','ホーム')
     try:
         {'ホーム':home,'対話':dialogue,'価値観':values,'履歴':history}.get(page,home)(engine,uid)
     except Exception:
-        st.error('データを読み込めませんでした。接続設定とMy Avatarの追加SQLの適用状況を管理者に確認してください。')
+        st.error('データを読み込めませんでした。接続設定とShovelMeの追加SQLの適用状況を管理者に確認してください。')
     with st.container(key='avatar_bottom'):
         for label,col in zip(('ホーム','対話','価値観','履歴'),st.columns(4)):
             if col.button(label,key='avatar_nav_'+label,width='stretch',type='primary' if page==label else 'secondary'):

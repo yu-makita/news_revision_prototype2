@@ -1,3 +1,4 @@
+import {SERVICE_NAME,SERVICE_DESCRIPTION} from './src/brand';
 import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
 import {VitePWA} from 'vite-plugin-pwa';
@@ -7,7 +8,7 @@ export default defineConfig({
   envPrefix:[],
   plugins:[react(),VitePWA({
     registerType:'prompt',injectRegister:false,
-    manifest:{name:'My Avatar',short_name:'My Avatar',description:'会話を読み、あなたらしい分身へ。',lang:'ja',
+    manifest:{name:SERVICE_NAME,short_name:SERVICE_NAME,description:SERVICE_DESCRIPTION,lang:'ja',
       start_url:'/',scope:'/',display:'standalone',background_color:'#f7f8fa',theme_color:'#f7f8fa',
       icons:[{src:'/icon-192.png',sizes:'192x192',type:'image/png',purpose:'any maskable'},
              {src:'/icon-512.png',sizes:'512x512',type:'image/png',purpose:'any maskable'}]},
