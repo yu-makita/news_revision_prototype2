@@ -23,7 +23,7 @@ from pages.correction_ui import render_correction_editor
 # ページ設定
 # ==========================================
 st.set_page_config(
-    page_title="My Avatar",
+    page_title="ShovelMe",
     page_icon="◯",
     layout="wide",
 )
@@ -99,7 +99,7 @@ if "app_mode" not in st.session_state:
 # アプリタイトル
 # ==========================================
 if actor() is None:
-    st.title("My Avatar")
+    st.title("ShovelMe")
     st.write("あなたの分身AI")
 
 

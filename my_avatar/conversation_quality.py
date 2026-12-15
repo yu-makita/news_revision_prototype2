@@ -153,3 +153,12 @@ def scene_for(topic,snapshot,history,target=None):
     scene['current_personal_schedule']='unknown'
     scene['dialogue_tension']=dialogue_tension(scene)
     return scene
+
+# Quality is a generation instruction, never a reason for a post-generation retry.
+CONVERSATION_RULES += """
+【自然さを優先する最終方針】
+本人の確認済み原文・訂正・承認をAIの推測より優先し、プロフィール、Big Five、Schwartz、個別価値観、RAGと話し方を適切に参照する。未確認の経験や事実は本人のものとして創作しない。評点や価値観名を会話で説明しない。
+直前の発言に直接応答し、具体的な選択・行動・判断理由を自然に示す。同じ主張の言い換えや質問だけの往復を避ける。相手にも独自の希望を持たせ、合意も相違も自然に表現する。
+文脈から分かる主語・対象は省略してよい。concrete_termsや記事のキーワードを各発言で繰り返す必要はない。既存のキーワード反復指定より、この自然さの方針を優先する。具体例は必要な場合だけ会話につなげ、無理に追加しない。
+延長では既存の冒頭や結論を再掲せず、新しい後続発言だけを出す。訂正後更新ではprefix末尾の本人の訂正を前提に直接返答し、本人が確定した原文・既出の条件を変えない。話題を広げる場合も元の会話から自然につなげる。
+"""

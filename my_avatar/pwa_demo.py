@@ -35,6 +35,9 @@ class DemoStore(AvatarStore):
         labels={e['source_id']:dict(kind=e['kind'],text=e['text'],message_id=e['message_id'],state=e['state'],confirmation_id=e.get('batch_id'),confirmed_at=e.get('confirmed_at')) for row in self.workspace_rows(uid) for e in row['feedback']}
         for r in self.cs[uid]:labels.setdefault('avatar:'+r['id'],dict(kind='correction',text=r['text']))
         return [dict(r,created_at=r.get('created_at',datetime.now(timezone.utc).isoformat()),evidence=labels.get(r['source_id'],dict(kind='legacy',text='以前の根拠')),active=r['source_id'] not in self.invalidated(uid),report=value_report(r['value'],r['before'],r['after'],{},next((e for e in self.es[uid] if e['source_id']==r['source_id']),None))) for r in copy.deepcopy(self.us[uid])]
+    def recent_growth_topics(self,uid,value):
+        self.owner(uid)
+        return [r['conversation_title'] for r in reversed(self.convs[uid]) if r['conversation_mode']=='growth' and r.get('target_value_type')==value][:5]
     def legacy_sources(self,uid):self.owner(uid);return []
     def confirmed_values(self,uid):self.owner(uid);return []
     def initialize(self,uid,config):
@@ -206,9 +209,11 @@ class DemoEngine(AvatarEngine):
             return json.dumps(onishi_fixture(data['mode'],data['focus_hint'],data.get('memory_ids',[])),ensure_ascii=False)
         if 'story' in props:
             from .demo_dialogues import free_growth_fixture
-            return json.dumps(free_growth_fixture(data['target'],data['memory_ids']),ensure_ascii=False)
+            fixture=free_growth_fixture(data['target'],data['memory_ids'])
+            if 'concrete_terms' not in props['story']['properties']:fixture['story'].pop('concrete_terms',None)
+            return json.dumps(fixture,ensure_ascii=False)
         if set(props)=={'messages'}:
-            start=data['start_index'];anchor=(data.get('scene') or {}).get('concrete_terms',['準備'])[0];return json.dumps(dict(messages=[dict(speaker='avatar' if (start+i)%2 else 'opponent',text=(f'{anchor}のことなら、無理なく続けられる方を選びたい。' if (start+i)%2 else f'{anchor}の準備を一人に任せると負担が偏らないかな？'),referenced_memory_ids=[]) for i in range(data['count'])]),ensure_ascii=False)
+            start=data['start_index'];anchor=((data.get('scene') or {}).get('concrete_terms') or ['準備'])[0];return json.dumps(dict(messages=[dict(speaker='avatar' if (start+i)%2 else 'opponent',text=(f'{anchor}のことなら、無理なく続けられる方を選びたい。' if (start+i)%2 else f'{anchor}の準備を一人に任せると負担が偏らないかな？'),referenced_memory_ids=[]) for i in range(data['count'])]),ensure_ascii=False)
         if 'assessments' in props:
             response=dict(assessments=[dict(value='安全',relevance=80,importance=60,situation='日常の選択',reason=data['text'],
                 priority='',exception='',uncertainty=0,interpretation='訂正で示した条件や、無理のない選択を大切にすると理解しました。',unknown='条件が変わる場合の優先順位')],
@@ -216,6 +221,12 @@ class DemoEngine(AvatarEngine):
             if 'comparison' in props:
                 response['comparison']=dict(kind='affirmation' if data.get('feedback_kind')=='affirmation' else 'uncertain',unchanged=[],added=[],removed=[],changed=[],explanation='合成デモの固定応答。意味の差分は実モデルで分析していません。')
                 response['assessments'][0]['report']=dict(quote=data['text'],value_reason='合成デモの関連付け。',delta_support='固定応答のため差分の意味は未評価。',past_consistency='不明',alternatives=['他の解釈もあり得ます。'],strength='weak')
+            if 'target_review' in props:
+                target=data['growth_context']['target']
+                response['target_review']=dict(value=target,status='related' if target=='安全' else 'insufficient',explanation='合成デモの固定応答。')
+                if target!='安全':
+                    item=copy.deepcopy(response['assessments'][0]);item.update(value=target,relevance=0,importance=0,reason='',interpretation='合成デモでは対象について判断材料不足。')
+                    response['assessments'].append(item)
             return json.dumps(response,ensure_ascii=False)
         if 'suggestions' in props:return json.dumps({'suggestions':['時間と体調に余裕があれば、新しい場所にも行ってみたいです。','身近な人に負担をかけない範囲で、楽しめる選択をしたいです。']},ensure_ascii=False)
         title=data['topic'].get('title','日常の選択')
